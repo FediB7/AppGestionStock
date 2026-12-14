@@ -1,0 +1,21 @@
+
+# Local database
+backend/dev.db
+*.db
+*.db-journal
+
+# AI assistant files
+**/.agents/
+**/.claude/
+**/.windsurf/
+backend/skills-lock.json
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Dependencies and builds
+node_modules/
+dist/
+build/
