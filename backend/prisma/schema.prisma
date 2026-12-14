@@ -1,0 +1,184 @@
+
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "sqlite"
+}
+
+// ==============================
+// CATEGORIES ET PRODUITS
+// ==============================
+
+model Category {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  description String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  products    Product[]
+}
+
+model Product {
+  id          String    @id @default(cuid())
+  reference   String    @unique
+  name        String
+  description String?
+  brand       String?
+  purchasePrice Float   @default(0)
+  sellingPrice  Float   @default(0)
+  quantity    Int       @default(0)
+  minQuantity Int       @default(0)
+  location    String?
+  image       String?
+  categoryId  String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  category    Category              @relation(fields: [categoryId], references: [id])
+  invoiceItems PurchaseInvoiceItem[]
+  movements   StockMovement[]
+
+  @@index([name])
+  @@index([categoryId])
+}
+
+// ==============================
+// FOURNISSEURS ET CLIENTS
+// ==============================
+
+model Supplier {
+  id          String    @id @default(cuid())
+  name        String
+  phone       String?
+  email       String?
+  address     String?
+  taxNumber   String?
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  invoices    PurchaseInvoice[]
+  debts       Debt[]
+
+  @@index([name])
+}
+
+model Customer {
+  id          String    @id @default(cuid())
+  name        String
+  phone       String?
+  email       String?
+  address     String?
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  debts       Debt[]
+
+  @@index([name])
+}
+
+// ==============================
+// FACTURES D'ACHAT
+// ==============================
+
+model PurchaseInvoice {
+  id            String    @id @default(cuid())
+  invoiceNumber String
+  invoiceDate   DateTime  @default(now())
+  totalAmount   Float     @default(0)
+  paidAmount    Float     @default(0)
+  status        String    @default("UNPAID")
+  notes         String?
+  supplierId    String
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  supplier      Supplier             @relation(fields: [supplierId], references: [id])
+  items         PurchaseInvoiceItem[]
+  debt          Debt?
+
+  @@unique([supplierId, invoiceNumber])
+  @@index([invoiceDate])
+}
+
+model PurchaseInvoiceItem {
+  id              String   @id @default(cuid())
+  quantity        Int
+  unitPrice       Float
+  subtotal        Float
+  invoiceId       String
+  productId       String
+  createdAt       DateTime @default(now())
+
+  invoice         PurchaseInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  product         Product         @relation(fields: [productId], references: [id])
+
+  @@index([invoiceId])
+  @@index([productId])
+}
+
+// ==============================
+// MOUVEMENTS DE STOCK
+// ==============================
+
+model StockMovement {
+  id          String   @id @default(cuid())
+  type        String
+  quantity    Int
+  reason      String?
+  reference   String?
+  createdAt   DateTime @default(now())
+  productId   String
+
+  product     Product  @relation(fields: [productId], references: [id])
+
+  @@index([productId])
+  @@index([createdAt])
+}
+
+// ==============================
+// DETTES ET PAIEMENTS
+// ==============================
+
+model Debt {
+  id                String    @id @default(cuid())
+  entityType        String
+  description       String?
+  initialAmount     Float
+  remainingAmount  Float
+  dueDate           DateTime?
+  status            String    @default("PENDING")
+  customerId        String?
+  supplierId        String?
+  purchaseInvoiceId String?   @unique
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  customer          Customer?        @relation(fields: [customerId], references: [id])
+  supplier          Supplier?        @relation(fields: [supplierId], references: [id])
+  purchaseInvoice   PurchaseInvoice? @relation(fields: [purchaseInvoiceId], references: [id])
+  payments          Payment[]
+
+  @@index([customerId])
+  @@index([supplierId])
+  @@index([status])
+}
+
+model Payment {
+  id          String   @id @default(cuid())
+  amount      Float
+  paymentDate DateTime @default(now())
+  method      String?
+  reference   String?
+  notes       String?
+  debtId      String
+  createdAt   DateTime @default(now())
+
+  debt        Debt     @relation(fields: [debtId], references: [id])
+
+  @@index([debtId])
+  @@index([paymentDate])
+}
