@@ -1,8 +1,11 @@
 const express = require('express');
 const cors = require('cors');
 
-// Import des routes et middlewares
+// Import des routes
 const categoryRoutes = require('./modules/products/category.routes');
+const productRoutes = require('./modules/products/product.routes');
+
+// Import des middlewares
 const errorHandler = require('./middlewares/errorHandler');
 
 const app = express();
@@ -21,7 +24,10 @@ app.get('/', (req, res) => {
 // API CRUD des catégories
 app.use('/api/categories', categoryRoutes);
 
-// Middleware de gestion des erreurs (toujours après les routes)
+// API CRUD des produits
+app.use('/api/products', productRoutes);
+
+// Gestion centralisée des erreurs
 app.use(errorHandler);
 
 module.exports = app;
