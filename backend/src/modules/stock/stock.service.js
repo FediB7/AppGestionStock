@@ -187,6 +187,45 @@ async function registerStockMovement(input) {
   }
 }
 
+// Récupérer les produits dont le stock est inférieur ou égal au seuil minimal
+async function getLowStockProducts() {
+  const products = await prisma.product.findMany({
+    select: {
+      id: true,
+      reference: true,
+      name: true,
+      quantity: true,
+      minQuantity: true,
+      updatedAt: true,
+      category: {
+        select: {
+          id: true,
+          name: true
+        }
+      }
+    },
+    orderBy: {
+      name: "asc"
+    }
+  });
+
+  // Comparaison du stock disponible avec le seuil de chaque produit
+  return products
+    .filter((product) => product.quantity <= product.minQuantity)
+    .map((product) => ({
+      ...product,
+      shortage: Math.max(0, product.minQuantity - product.quantity),
+      status:
+        product.quantity === 0
+          ? "OUT_OF_STOCK"
+          : product.quantity === product.minQuantity
+          ? "AT_THRESHOLD"
+          : "LOW_STOCK"
+    }))
+    .sort((a, b) => b.shortage - a.shortage);
+}
+
 module.exports = {
-  registerStockMovement
+  registerStockMovement,
+  getLowStockProducts
 };

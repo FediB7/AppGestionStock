@@ -5,6 +5,7 @@ const cors = require('cors');
 const categoryRoutes = require('./modules/products/category.routes');
 const productRoutes = require('./modules/products/product.routes');
 const movementRoutes = require('./modules/movements/movement.routes');
+const stockRoutes = require('./modules/stock/stock.routes');
 
 // Import des middlewares
 const errorHandler = require('./middlewares/errorHandler');
@@ -33,5 +34,8 @@ app.use('/api/movements', movementRoutes);
 
 // Gestion centralisée des erreurs
 app.use(errorHandler);
+
+// API des alertes et opérations de stock
+app.use('/api/stock', stockRoutes);
 
 module.exports = app;

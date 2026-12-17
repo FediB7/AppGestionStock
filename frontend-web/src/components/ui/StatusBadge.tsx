@@ -5,6 +5,7 @@ interface StatusBadgeProps {
 const statusStyles: Record<string, string> = {
   Disponible: "bg-emerald-50 text-emerald-700",
   Faible: "bg-amber-50 text-amber-700",
+  "Seuil atteint": "bg-amber-50 text-amber-700",
   Rupture: "bg-red-50 text-red-600",
 
   Payée: "bg-emerald-50 text-emerald-700",
