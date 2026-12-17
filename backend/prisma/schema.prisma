@@ -36,8 +36,8 @@ model Product {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  category     Category              @relation(fields: [categoryId], references: [id])
-  invoiceItems PurchaseInvoiceItem[]
+  category     Category        @relation(fields: [categoryId], references: [id])
+  invoiceItems InvoiceItem[]
   movements    StockMovement[]
 
   @@index([name])
@@ -59,21 +59,22 @@ model Supplier {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  invoices PurchaseInvoice[]
+  invoices Invoice[]
   debts    Debt[]
 
   @@index([name])
 }
 
 model Customer {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   name      String
   phone     String?
   email     String?
   address   String?
+  invoices  Invoice[]
   notes     String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
 
   debts Debt[]
 
@@ -84,38 +85,63 @@ model Customer {
 // FACTURES D'ACHAT
 // ==============================
 
-model PurchaseInvoice {
-  id            String   @id @default(cuid())
-  invoiceNumber String
-  invoiceDate   DateTime @default(now())
-  totalAmount   Float    @default(0)
-  paidAmount    Float    @default(0)
-  status        String   @default("UNPAID")
-  notes         String?
-  supplierId    String
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+// ==============================
+// FACTURES ET LIGNES DE FACTURE
+// ==============================
 
-  supplier       Supplier              @relation(fields: [supplierId], references: [id])
-  items          PurchaseInvoiceItem[]
+model Invoice {
+  id            String @id @default(cuid())
+  invoiceNumber String
+
+  // PURCHASE ou SALE
+  type String @default("PURCHASE")
+
+  // MANUAL, SCAN ou IMPORT
+  source String @default("MANUAL")
+
+  invoiceDate DateTime  @default(now())
+  dueDate     DateTime?
+
+  totalAmount Float @default(0)
+  paidAmount  Float @default(0)
+
+  // DRAFT, UNPAID, PARTIALLY_PAID, PAID ou CANCELLED
+  status String @default("UNPAID")
+
+  notes String?
+
+  supplierId String?
+  customerId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  supplier       Supplier?       @relation(fields: [supplierId], references: [id])
+  customer       Customer?       @relation(fields: [customerId], references: [id])
+  items          InvoiceItem[]
   debt           Debt?
   stockMovements StockMovement[]
 
   @@unique([supplierId, invoiceNumber])
+  @@unique([customerId, invoiceNumber])
   @@index([invoiceDate])
+  @@index([type])
+  @@index([status])
 }
 
-model PurchaseInvoiceItem {
-  id        String   @id @default(cuid())
+model InvoiceItem {
+  id        String @id @default(cuid())
   quantity  Int
   unitPrice Float
   subtotal  Float
+
   invoiceId String
   productId String
+
   createdAt DateTime @default(now())
 
-  invoice PurchaseInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  product Product         @relation(fields: [productId], references: [id])
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
 
   @@index([invoiceId])
   @@index([productId])
@@ -137,8 +163,8 @@ model StockMovement {
   productId String
   invoiceId String?
 
-  product Product          @relation(fields: [productId], references: [id])
-  invoice PurchaseInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  product Product  @relation(fields: [productId], references: [id])
+  invoice Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
 
   @@index([productId])
   @@index([createdAt])
@@ -150,23 +176,23 @@ model StockMovement {
 // ==============================
 
 model Debt {
-  id                String    @id @default(cuid())
-  entityType        String
-  description       String?
-  initialAmount     Float
-  remainingAmount   Float
-  dueDate           DateTime?
-  status            String    @default("PENDING")
-  customerId        String?
-  supplierId        String?
-  purchaseInvoiceId String?   @unique
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  id              String    @id @default(cuid())
+  entityType      String
+  description     String?
+  initialAmount   Float
+  remainingAmount Float
+  dueDate         DateTime?
+  status          String    @default("PENDING")
+  customerId      String?
+  supplierId      String?
+  invoiceId       String?   @unique @map("purchaseInvoiceId")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  customer        Customer?        @relation(fields: [customerId], references: [id])
-  supplier        Supplier?        @relation(fields: [supplierId], references: [id])
-  purchaseInvoice PurchaseInvoice? @relation(fields: [purchaseInvoiceId], references: [id])
-  payments        Payment[]
+  customer Customer? @relation(fields: [customerId], references: [id])
+  supplier Supplier? @relation(fields: [supplierId], references: [id])
+  invoice  Invoice?  @relation(fields: [invoiceId], references: [id])
+  payments Payment[]
 
   @@index([customerId])
   @@index([supplierId])
