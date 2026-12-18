@@ -1,0 +1,849 @@
+
+const prisma = require("../../config/database");
+const ApiError = require("../../shared/utils/ApiError");
+
+const VALID_TYPES = ["PURCHASE", "SALE"];
+const VALID_SOURCES = ["MANUAL", "SCAN", "IMPORT"];
+
+const VALID_STATUSES = [
+  "DRAFT",
+  "UNPAID",
+  "PARTIALLY_PAID",
+  "PAID",
+  "CANCELLED"
+];
+
+const CREATABLE_STATUSES = ["DRAFT", "UNPAID"];
+const EDITABLE_STATUSES = ["DRAFT", "UNPAID", "CANCELLED"];
+
+const invoiceListInclude = {
+  supplier: true,
+  customer: true,
+  debt: {
+    select: {
+      id: true,
+      status: true,
+      remainingAmount: true
+    }
+  },
+  _count: {
+    select: {
+      items: true,
+      stockMovements: true
+    }
+  }
+};
+
+const invoiceDetailInclude = {
+  supplier: true,
+  customer: true,
+  items: {
+    include: {
+      product: true
+    },
+    orderBy: {
+      createdAt: "asc"
+    }
+  },
+  debt: {
+    include: {
+      payments: {
+        orderBy: {
+          paymentDate: "desc"
+        }
+      }
+    }
+  },
+  stockMovements: {
+    include: {
+      product: true
+    },
+    orderBy: {
+      createdAt: "desc"
+    }
+  }
+};
+
+// =====================================================
+// COMMON VALIDATION HELPERS
+// =====================================================
+
+function assertObject(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new ApiError(400, "Le corps de la requete doit etre un objet JSON.");
+  }
+}
+
+function normalizeId(value, field) {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new ApiError(400, `${field} est obligatoire.`);
+  }
+
+  return value.trim();
+}
+
+function normalizeNullableId(value, field) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  return normalizeId(value, field);
+}
+
+function validateEnum(value, allowedValues, field) {
+  if (typeof value !== "string") {
+    throw new ApiError(400, `${field} est invalide.`);
+  }
+
+  const normalized = value.trim().toUpperCase();
+
+  if (!allowedValues.includes(normalized)) {
+    throw new ApiError(
+      400,
+      `${field} doit etre parmi : ${allowedValues.join(", ")}.`
+    );
+  }
+
+  return normalized;
+}
+
+function normalizeDate(value, field, nullable = false) {
+  if (value === null && nullable) {
+    return null;
+  }
+
+  if (typeof value !== "string" || !value.trim()) {
+    throw new ApiError(400, `${field} doit etre une date valide.`);
+  }
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    throw new ApiError(400, `${field} doit etre une date valide.`);
+  }
+
+  return date;
+}
+
+function roundMoney(value) {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function normalizeMoney(value, field) {
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    !Number.isSafeInteger(Math.round(value * 100))
+  ) {
+    throw new ApiError(
+      400,
+      `${field} doit etre un nombre positif ou egal a zero.`
+    );
+  }
+
+  return roundMoney(value);
+}
+
+// =====================================================
+// INVOICE ITEMS VALIDATION
+// =====================================================
+
+function validateInvoiceItems(items) {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new ApiError(
+      400,
+      "Une facture doit contenir au moins une ligne."
+    );
+  }
+
+  if (items.length > 500) {
+    throw new ApiError(
+      400,
+      "Une facture ne peut pas contenir plus de 500 lignes."
+    );
+  }
+
+  const usedProductIds = new Set();
+
+  const normalizedItems = items.map((item, index) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new ApiError(400, `La ligne ${index + 1} est invalide.`);
+    }
+
+    const productId = normalizeId(
+      item.productId,
+      `productId de la ligne ${index + 1}`
+    );
+
+    if (usedProductIds.has(productId)) {
+      throw new ApiError(
+        400,
+        "Un produit ne peut apparaitre qu'une seule fois dans une facture."
+      );
+    }
+
+    usedProductIds.add(productId);
+
+    if (!Number.isSafeInteger(item.quantity) || item.quantity <= 0) {
+      throw new ApiError(
+        400,
+        `La quantite de la ligne ${index + 1} doit etre un entier positif.`
+      );
+    }
+
+    const unitPrice = normalizeMoney(
+      item.unitPrice,
+      `unitPrice de la ligne ${index + 1}`
+    );
+
+    const subtotal = roundMoney(item.quantity * unitPrice);
+
+    if (!Number.isSafeInteger(Math.round(subtotal * 100))) {
+      throw new ApiError(400, "Le montant d'une ligne est trop eleve.");
+    }
+
+    return {
+      productId,
+      quantity: item.quantity,
+      unitPrice,
+      subtotal
+    };
+  });
+
+  const totalAmount = roundMoney(
+    normalizedItems.reduce((sum, item) => sum + item.subtotal, 0)
+  );
+
+  if (!Number.isSafeInteger(Math.round(totalAmount * 100))) {
+    throw new ApiError(400, "Le montant total de la facture est trop eleve.");
+  }
+
+  return {
+    items: normalizedItems,
+    totalAmount
+  };
+}
+
+async function ensureProductsExist(tx, items) {
+  const productIds = items.map((item) => item.productId);
+
+  const products = await tx.product.findMany({
+    where: {
+      id: {
+        in: productIds
+      }
+    },
+    select: {
+      id: true
+    }
+  });
+
+  if (products.length !== productIds.length) {
+    const existingIds = new Set(products.map((product) => product.id));
+    const missingIds = productIds.filter((id) => !existingIds.has(id));
+
+    throw new ApiError(
+      404,
+      "Un ou plusieurs produits associes sont introuvables.",
+      { missingProductIds: missingIds }
+    );
+  }
+}
+
+// =====================================================
+// THIRD PARTY VALIDATION
+// =====================================================
+
+async function ensureInvoicePartyExists(
+  tx,
+  type,
+  supplierId,
+  customerId
+) {
+  if (type === "PURCHASE") {
+    if (!supplierId || customerId !== null) {
+      throw new ApiError(
+        400,
+        "Une facture d'achat doit avoir un fournisseur et aucun client."
+      );
+    }
+
+    const supplier = await tx.supplier.findUnique({
+      where: { id: supplierId },
+      select: { id: true }
+    });
+
+    if (!supplier) {
+      throw new ApiError(404, "Le fournisseur associe est introuvable.");
+    }
+
+    return;
+  }
+
+  if (type === "SALE") {
+    if (!customerId || supplierId !== null) {
+      throw new ApiError(
+        400,
+        "Une facture de vente doit avoir un client et aucun fournisseur."
+      );
+    }
+
+    const customer = await tx.customer.findUnique({
+      where: { id: customerId },
+      select: { id: true }
+    });
+
+    if (!customer) {
+      throw new ApiError(404, "Le client associe est introuvable.");
+    }
+
+    return;
+  }
+
+  throw new ApiError(400, "Le type de facture est invalide.");
+}
+
+// =====================================================
+// INPUT VALIDATION
+// =====================================================
+
+function validateCreateInput(input) {
+  assertObject(input);
+
+  const invoiceNumber = normalizeId(
+    input.invoiceNumber,
+    "Le numero de facture"
+  );
+
+  const type = validateEnum(input.type, VALID_TYPES, "Le type");
+
+  const source = input.source === undefined
+    ? "MANUAL"
+    : validateEnum(input.source, VALID_SOURCES, "La source");
+
+  const status = input.status === undefined
+    ? "UNPAID"
+    : validateEnum(input.status, CREATABLE_STATUSES, "Le statut");
+
+  const supplierId = normalizeNullableId(
+    input.supplierId,
+    "supplierId"
+  );
+
+  const customerId = normalizeNullableId(
+    input.customerId,
+    "customerId"
+  );
+
+  const data = {
+    invoiceNumber,
+    type,
+    source,
+    status,
+    supplierId,
+    customerId
+  };
+
+  if (input.invoiceDate !== undefined) {
+    data.invoiceDate = normalizeDate(input.invoiceDate, "invoiceDate");
+  }
+
+  if (input.dueDate !== undefined) {
+    data.dueDate = normalizeDate(input.dueDate, "dueDate", true);
+  }
+
+  if (input.notes !== undefined) {
+    if (input.notes !== null && typeof input.notes !== "string") {
+      throw new ApiError(400, "notes doit etre une chaine de caracteres.");
+    }
+
+    data.notes = input.notes === null ? null : input.notes.trim() || null;
+  }
+
+  const result = validateInvoiceItems(input.items);
+
+  return {
+    data,
+    items: result.items,
+    totalAmount: result.totalAmount
+  };
+}
+
+// =====================================================
+// FILTER VALIDATION
+// =====================================================
+
+function parseFilterDate(value, field, isEndDate = false) {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new ApiError(400, `${field} est invalide.`);
+  }
+
+  const normalized = value.trim();
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(normalized);
+
+  const date = new Date(
+    dateOnly
+      ? `${normalized}T00:00:00.000Z`
+      : normalized
+  );
+
+  if (Number.isNaN(date.getTime())) {
+    throw new ApiError(400, `${field} est invalide.`);
+  }
+
+  if (dateOnly && date.toISOString().slice(0, 10) !== normalized) {
+    throw new ApiError(400, `${field} est invalide.`);
+  }
+
+  if (dateOnly && isEndDate) {
+    date.setUTCDate(date.getUTCDate() + 1);
+    date.setUTCMilliseconds(date.getUTCMilliseconds() - 1);
+  }
+
+  return date;
+}
+
+function buildInvoiceFilters(query = {}) {
+  assertObject(query);
+
+  const where = {};
+
+  const includeArchived = query.includeArchived;
+
+  if (
+    includeArchived !== undefined &&
+    includeArchived !== "true" &&
+    includeArchived !== "false"
+  ) {
+    throw new ApiError(
+      400,
+      "includeArchived doit etre true ou false."
+    );
+  }
+
+  if (includeArchived !== "true") {
+    where.archivedAt = null;
+  }
+
+  if (query.type !== undefined) {
+    where.type = validateEnum(query.type, VALID_TYPES, "type");
+  }
+
+  if (query.source !== undefined) {
+    where.source = validateEnum(query.source, VALID_SOURCES, "source");
+  }
+
+  if (query.status !== undefined) {
+    where.status = validateEnum(query.status, VALID_STATUSES, "status");
+  }
+
+  if (query.startDate !== undefined || query.endDate !== undefined) {
+    const dateFilter = {};
+
+    if (query.startDate !== undefined) {
+      dateFilter.gte = parseFilterDate(query.startDate, "startDate");
+    }
+
+    if (query.endDate !== undefined) {
+      dateFilter.lte = parseFilterDate(query.endDate, "endDate", true);
+    }
+
+    if (
+      dateFilter.gte &&
+      dateFilter.lte &&
+      dateFilter.gte > dateFilter.lte
+    ) {
+      throw new ApiError(
+        400,
+        "startDate doit etre anterieure ou egale a endDate."
+      );
+    }
+
+    where.invoiceDate = dateFilter;
+  }
+
+  return where;
+}
+
+// =====================================================
+// PRISMA ERROR HANDLING
+// =====================================================
+
+function handlePrismaError(error) {
+  if (error instanceof ApiError) {
+    throw error;
+  }
+
+  if (error.code === "P2002") {
+    throw new ApiError(
+      409,
+      "Ce numero de facture existe deja pour ce client ou fournisseur."
+    );
+  }
+
+  if (error.code === "P2003") {
+    throw new ApiError(
+      409,
+      "Une relation associee a la facture est invalide."
+    );
+  }
+
+  if (error.code === "P2025") {
+    throw new ApiError(404, "Facture introuvable.");
+  }
+
+  throw error;
+}
+
+// =====================================================
+// GET /api/invoices
+// =====================================================
+
+async function getAllInvoices(query) {
+  const where = buildInvoiceFilters(query);
+
+  return prisma.invoice.findMany({
+    where,
+    orderBy: [
+      { invoiceDate: "desc" },
+      { createdAt: "desc" }
+    ],
+    include: invoiceListInclude
+  });
+}
+
+// =====================================================
+// GET /api/invoices/:id
+// =====================================================
+
+async function getInvoiceById(id) {
+  const invoiceId = normalizeId(id, "L'identifiant de facture");
+
+  const invoice = await prisma.invoice.findUnique({
+    where: { id: invoiceId },
+    include: invoiceDetailInclude
+  });
+
+  if (!invoice) {
+    throw new ApiError(404, "Facture introuvable.");
+  }
+
+  return invoice;
+}
+
+// =====================================================
+// POST /api/invoices
+// =====================================================
+
+async function createInvoice(input) {
+  const { data, items, totalAmount } = validateCreateInput(input);
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      await ensureInvoicePartyExists(
+        tx,
+        data.type,
+        data.supplierId,
+        data.customerId
+      );
+
+      await ensureProductsExist(tx, items);
+
+      return tx.invoice.create({
+        data: {
+          ...data,
+          totalAmount,
+          paidAmount: 0,
+          items: {
+            create: items
+          }
+        },
+        include: invoiceDetailInclude
+      });
+    });
+  } catch (error) {
+    handlePrismaError(error);
+  }
+}
+
+// =====================================================
+// PUT /api/invoices/:id
+// =====================================================
+
+async function updateInvoice(id, input) {
+  const invoiceId = normalizeId(id, "L'identifiant de facture");
+  assertObject(input);
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const existing = await tx.invoice.findUnique({
+        where: { id: invoiceId },
+        include: {
+          debt: {
+            include: {
+              payments: true
+            }
+          },
+          stockMovements: {
+            select: { id: true }
+          }
+        }
+      });
+
+      if (!existing) {
+        throw new ApiError(404, "Facture introuvable.");
+      }
+
+      if (existing.archivedAt) {
+        throw new ApiError(
+          409,
+          "Une facture archivee ne peut pas etre modifiee."
+        );
+      }
+
+      const data = {};
+
+      const nextType = input.type === undefined
+        ? existing.type
+        : validateEnum(input.type, VALID_TYPES, "type");
+
+      const nextSupplierId = input.supplierId === undefined
+        ? existing.supplierId
+        : normalizeNullableId(input.supplierId, "supplierId");
+
+      const nextCustomerId = input.customerId === undefined
+        ? existing.customerId
+        : normalizeNullableId(input.customerId, "customerId");
+
+      if (input.invoiceNumber !== undefined) {
+        data.invoiceNumber = normalizeId(
+          input.invoiceNumber,
+          "Le numero de facture"
+        );
+      }
+
+      if (input.type !== undefined) {
+        data.type = nextType;
+      }
+
+      if (input.supplierId !== undefined) {
+        data.supplierId = nextSupplierId;
+      }
+
+      if (input.customerId !== undefined) {
+        data.customerId = nextCustomerId;
+      }
+
+      if (input.source !== undefined) {
+        data.source = validateEnum(
+          input.source,
+          VALID_SOURCES,
+          "La source"
+        );
+      }
+
+      if (input.invoiceDate !== undefined) {
+        data.invoiceDate = normalizeDate(
+          input.invoiceDate,
+          "invoiceDate"
+        );
+      }
+
+      if (input.dueDate !== undefined) {
+        data.dueDate = normalizeDate(
+          input.dueDate,
+          "dueDate",
+          true
+        );
+      }
+
+      if (input.notes !== undefined) {
+        if (input.notes !== null && typeof input.notes !== "string") {
+          throw new ApiError(
+            400,
+            "notes doit etre une chaine de caracteres."
+          );
+        }
+
+        data.notes = input.notes === null
+          ? null
+          : input.notes.trim() || null;
+      }
+
+      if (input.status !== undefined) {
+        const status = validateEnum(
+          input.status,
+          EDITABLE_STATUSES,
+          "status"
+        );
+
+        if (status === "CANCELLED") {
+          if (
+            existing.paidAmount > 0 ||
+            existing.debt?.remainingAmount > 0 ||
+            existing.debt?.payments.length > 0 ||
+            existing.stockMovements.length > 0
+          ) {
+            throw new ApiError(
+              409,
+              "Cette facture ne peut pas etre annulee car elle comporte deja des paiements, une dette restante ou des mouvements de stock."
+            );
+          }
+        }
+
+        if (
+          ["DRAFT", "UNPAID"].includes(status) &&
+          existing.paidAmount > 0
+        ) {
+          throw new ApiError(
+            409,
+            "Le statut d'une facture deja payee ne peut pas etre modifie ainsi."
+          );
+        }
+
+        data.status = status;
+      }
+
+      const hasNewItems = Object.hasOwn(input, "items");
+
+      let normalizedItems = null;
+      let newTotalAmount = null;
+
+      if (hasNewItems) {
+        const result = validateInvoiceItems(input.items);
+        normalizedItems = result.items;
+        newTotalAmount = result.totalAmount;
+      }
+
+      const partyChanged =
+        nextType !== existing.type ||
+        nextSupplierId !== existing.supplierId ||
+        nextCustomerId !== existing.customerId;
+
+      const financialHistoryExists =
+        existing.paidAmount > 0 ||
+        Boolean(existing.debt) ||
+        existing.stockMovements.length > 0;
+
+      if (
+        financialHistoryExists &&
+        (hasNewItems || partyChanged)
+      ) {
+        throw new ApiError(
+          409,
+          "Impossible de modifier les lignes ou le tiers d'une facture qui comporte deja des paiements, une dette associee ou des mouvements de stock."
+        );
+      }
+
+      await ensureInvoicePartyExists(
+        tx,
+        nextType,
+        nextSupplierId,
+        nextCustomerId
+      );
+
+      if (hasNewItems) {
+        await ensureProductsExist(tx, normalizedItems);
+        data.totalAmount = newTotalAmount;
+      }
+
+      await tx.invoice.update({
+        where: { id: invoiceId },
+        data
+      });
+
+      if (hasNewItems) {
+        await tx.invoiceItem.deleteMany({
+          where: { invoiceId }
+        });
+
+        await tx.invoiceItem.createMany({
+          data: normalizedItems.map((item) => ({
+            ...item,
+            invoiceId
+          }))
+        });
+      }
+
+      return tx.invoice.findUnique({
+        where: { id: invoiceId },
+        include: invoiceDetailInclude
+      });
+    });
+  } catch (error) {
+    handlePrismaError(error);
+  }
+}
+
+// =====================================================
+// PATCH /api/invoices/:id/archive
+// =====================================================
+
+async function archiveInvoice(id) {
+  const invoiceId = normalizeId(id, "L'identifiant de facture");
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const invoice = await tx.invoice.findUnique({
+        where: { id: invoiceId },
+        include: {
+          debt: true
+        }
+      });
+
+      if (!invoice) {
+        throw new ApiError(404, "Facture introuvable.");
+      }
+
+      if (invoice.archivedAt) {
+        throw new ApiError(409, "Cette facture est deja archivee.");
+      }
+
+      if (!["PAID", "CANCELLED"].includes(invoice.status)) {
+        throw new ApiError(
+          409,
+          "Seules les factures payees ou annulees peuvent etre archivees."
+        );
+      }
+
+      if (
+        invoice.status === "PAID" &&
+        invoice.paidAmount < invoice.totalAmount
+      ) {
+        throw new ApiError(
+          409,
+          "Le montant paye ne couvre pas le montant total de la facture."
+        );
+      }
+
+      if (invoice.debt && invoice.debt.remainingAmount > 0) {
+        throw new ApiError(
+          409,
+          "Impossible d'archiver une facture qui possede encore une dette restante.",
+          {
+            remainingAmount: invoice.debt.remainingAmount
+          }
+        );
+      }
+
+      return tx.invoice.update({
+        where: { id: invoiceId },
+        data: {
+          archivedAt: new Date()
+        },
+        include: invoiceDetailInclude
+      });
+    });
+  } catch (error) {
+    handlePrismaError(error);
+  }
+}
+
+module.exports = {
+  getAllInvoices,
+  getInvoiceById,
+  createInvoice,
+  updateInvoice,
+  archiveInvoice
+};

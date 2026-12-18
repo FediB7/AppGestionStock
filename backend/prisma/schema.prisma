@@ -113,10 +113,11 @@ model Invoice {
   supplierId String?
   customerId String?
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  archivedAt DateTime?
 
-  supplier       Supplier?       @relation(fields: [supplierId], references: [id])
+  supplier       Supplier?       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
   customer       Customer?       @relation(fields: [customerId], references: [id])
   items          InvoiceItem[]
   debt           Debt?
@@ -127,6 +128,7 @@ model Invoice {
   @@index([invoiceDate])
   @@index([type])
   @@index([status])
+  @@index([archivedAt])
 }
 
 model InvoiceItem {

@@ -1,14 +1,16 @@
-const express = require('express');
-const cors = require('cors');
+
+const express = require("express");
+const cors = require("cors");
 
 // Import des routes
-const categoryRoutes = require('./modules/products/category.routes');
-const productRoutes = require('./modules/products/product.routes');
-const movementRoutes = require('./modules/movements/movement.routes');
-const stockRoutes = require('./modules/stock/stock.routes');
+const categoryRoutes = require("./modules/products/category.routes");
+const productRoutes = require("./modules/products/product.routes");
+const movementRoutes = require("./modules/movements/movement.routes");
+const stockRoutes = require("./modules/stock/stock.routes");
+const invoiceRoutes = require("./modules/invoices/invoice.routes");
 
 // Import des middlewares
-const errorHandler = require('./middlewares/errorHandler');
+const errorHandler = require("./middlewares/errorHandler");
 
 const app = express();
 
@@ -16,26 +18,29 @@ app.use(cors());
 app.use(express.json());
 
 // Route principale
-app.get('/', (req, res) => {
+app.get("/", (req, res) => {
   res.json({
-    message: 'Gestion Stock Auto API fonctionne !',
-    status: 'success'
+    message: "Gestion Stock Auto API fonctionne !",
+    status: "success"
   });
 });
 
-// API CRUD des catégories
-app.use('/api/categories', categoryRoutes);
+// API des categories
+app.use("/api/categories", categoryRoutes);
 
-// API CRUD des produits
-app.use('/api/products', productRoutes);
+// API des produits
+app.use("/api/products", productRoutes);
 
-// API entrées, sorties et historique des mouvements
-app.use('/api/movements', movementRoutes);
+// API des mouvements de stock
+app.use("/api/movements", movementRoutes);
 
-// Gestion centralisée des erreurs
+// API de gestion du stock
+app.use("/api/stock", stockRoutes);
+
+// API de gestion des factures
+app.use("/api/invoices", invoiceRoutes);
+
+// Le gestionnaire d'erreurs doit toujours etre le dernier middleware.
 app.use(errorHandler);
-
-// API des alertes et opérations de stock
-app.use('/api/stock', stockRoutes);
 
 module.exports = app;
