@@ -1,4 +1,3 @@
-
 const prisma = require("../../config/database");
 const ApiError = require("../../shared/utils/ApiError");
 
@@ -125,16 +124,29 @@ function normalizeDate(value, field, nullable = false) {
   return date;
 }
 
-function roundMoney(value) {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
-}
+// =====================================================
+// MONEY CALCULATION - INTEGER MILLIMES (TND)
+// =====================================================
 
-function normalizeMoney(value, field) {
+// Le dinar tunisien est divise en 1 000 millimes.
+// Les calculs sont donc effectues en millimes entiers (3 decimales).
+const MAX_SAFE_MILLIMES = BigInt(Number.MAX_SAFE_INTEGER);
+
+/**
+ * Convertit un montant decimal en millimes entiers.
+ *
+ * Regle d'arrondi :
+ * arrondi commercial au millime le plus proche,
+ * avec les demi-millimes arrondis vers le haut.
+ *
+ * BigInt evite les erreurs d'accumulation des nombres flottants
+ * pendant les calculs monetaires.
+ */
+function moneyToMillimes(value, field) {
   if (
     typeof value !== "number" ||
     !Number.isFinite(value) ||
-    value < 0 ||
-    !Number.isSafeInteger(Math.round(value * 100))
+    value < 0
   ) {
     throw new ApiError(
       400,
@@ -142,11 +154,55 @@ function normalizeMoney(value, field) {
     );
   }
 
-  return roundMoney(value);
+  // Convertit le nombre en representation decimale canonique.
+  // Cette approche gere aussi les valeurs en notation scientifique.
+  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
+
+  const exponent = exponentText === undefined
+    ? 0
+    : Number(exponentText);
+
+  const [integerPart, fractionalPart = ""] = mantissa.split(".");
+  const digits = `${integerPart}${fractionalPart}`;
+  const amount = BigInt(digits || "0");
+
+  // Conversion vers 3 decimales (millimes).
+  const decimalPlaces = fractionalPart.length - exponent;
+  const millimesPower = 3 - decimalPlaces;
+
+  let millimes;
+
+  if (millimesPower >= 0) {
+    millimes = amount * (10n ** BigInt(millimesPower));
+  } else {
+    const divisor = 10n ** BigInt(-millimesPower);
+    const quotient = amount / divisor;
+    const remainder = amount % divisor;
+
+    // Arrondi commercial : une demi-unite est arrondie vers le haut.
+    millimes = quotient + (remainder * 2n >= divisor ? 1n : 0n);
+  }
+
+  if (millimes > MAX_SAFE_MILLIMES) {
+    throw new ApiError(
+      400,
+      `${field} depasse le montant maximum autorise.`
+    );
+  }
+
+  return millimes;
+}
+
+/**
+ * Convertit les millimes entiers en montant decimal en dinars tunisiens.
+ * La base de donnees stocke le montant dans un champ numerique.
+ */
+function millimesToMoney(millimes) {
+  return Number(millimes) / 1000;
 }
 
 // =====================================================
-// INVOICE ITEMS VALIDATION
+// INVOICE ITEMS VALIDATION AND CALCULATION
 // =====================================================
 
 function validateInvoiceItems(items) {
@@ -165,10 +221,14 @@ function validateInvoiceItems(items) {
   }
 
   const usedProductIds = new Set();
+  let totalMillimes = 0n;
 
   const normalizedItems = items.map((item, index) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
-      throw new ApiError(400, `La ligne ${index + 1} est invalide.`);
+      throw new ApiError(
+        400,
+        `La ligne ${index + 1} est invalide.`
+      );
     }
 
     const productId = normalizeId(
@@ -192,38 +252,49 @@ function validateInvoiceItems(items) {
       );
     }
 
-    const unitPrice = normalizeMoney(
+    // Le prix unitaire est normalise a 3 decimales (millimes).
+    const unitPriceMillimes = moneyToMillimes(
       item.unitPrice,
       `unitPrice de la ligne ${index + 1}`
     );
 
-    const subtotal = roundMoney(item.quantity * unitPrice);
+    // Le sous-total est calcule en millimes entiers.
+    const subtotalMillimes =
+      unitPriceMillimes * BigInt(item.quantity);
 
-    if (!Number.isSafeInteger(Math.round(subtotal * 100))) {
-      throw new ApiError(400, "Le montant d'une ligne est trop eleve.");
+    if (subtotalMillimes > MAX_SAFE_MILLIMES) {
+      throw new ApiError(
+        400,
+        `Le montant de la ligne ${index + 1} est trop eleve.`
+      );
+    }
+
+    totalMillimes += subtotalMillimes;
+
+    if (totalMillimes > MAX_SAFE_MILLIMES) {
+      throw new ApiError(
+        400,
+        "Le montant total de la facture est trop eleve."
+      );
     }
 
     return {
       productId,
       quantity: item.quantity,
-      unitPrice,
-      subtotal
+      unitPrice: millimesToMoney(unitPriceMillimes),
+      subtotal: millimesToMoney(subtotalMillimes)
     };
   });
 
-  const totalAmount = roundMoney(
-    normalizedItems.reduce((sum, item) => sum + item.subtotal, 0)
-  );
-
-  if (!Number.isSafeInteger(Math.round(totalAmount * 100))) {
-    throw new ApiError(400, "Le montant total de la facture est trop eleve.");
-  }
-
   return {
     items: normalizedItems,
-    totalAmount
+    totalAmount: millimesToMoney(totalMillimes)
   };
 }
+
+// =====================================================
+// PRODUCT VALIDATION
+// =====================================================
 
 async function ensureProductsExist(tx, items) {
   const productIds = items.map((item) => item.productId);
