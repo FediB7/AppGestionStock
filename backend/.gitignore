@@ -31,3 +31,7 @@ build/
 **/.agents/
 **/.claude/
 **/.windsurf/
+
+# Documents des factures stockes localement
+storage/invoices/*
+!storage/invoices/.gitkeep

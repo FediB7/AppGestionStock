@@ -36,6 +36,7 @@ const invoiceListInclude = {
 const invoiceDetailInclude = {
   supplier: true,
   customer: true,
+
   items: {
     include: {
       product: true
@@ -44,6 +45,7 @@ const invoiceDetailInclude = {
       createdAt: "asc"
     }
   },
+
   debt: {
     include: {
       payments: {
@@ -53,9 +55,24 @@ const invoiceDetailInclude = {
       }
     }
   },
+
   stockMovements: {
     include: {
       product: true
+    },
+    orderBy: {
+      createdAt: "desc"
+    }
+  },
+
+  // Documents associes a la facture
+  documents: {
+    select: {
+      id: true,
+      originalName: true,
+      mimeType: true,
+      size: true,
+      createdAt: true
     },
     orderBy: {
       createdAt: "desc"

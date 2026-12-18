@@ -82,10 +82,6 @@ model Customer {
 }
 
 // ==============================
-// FACTURES D'ACHAT
-// ==============================
-
-// ==============================
 // FACTURES ET LIGNES DE FACTURE
 // ==============================
 
@@ -117,11 +113,12 @@ model Invoice {
   updatedAt  DateTime  @updatedAt
   archivedAt DateTime?
 
-  supplier       Supplier?       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
-  customer       Customer?       @relation(fields: [customerId], references: [id])
+  supplier       Supplier?         @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  customer       Customer?         @relation(fields: [customerId], references: [id])
   items          InvoiceItem[]
   debt           Debt?
   stockMovements StockMovement[]
+  documents      InvoiceDocument[]
 
   @@unique([supplierId, invoiceNumber])
   @@unique([customerId, invoiceNumber])
@@ -215,4 +212,35 @@ model Payment {
 
   @@index([debtId])
   @@index([paymentDate])
+}
+
+// ==============================
+// DOCUMENTS DES FACTURES
+// ==============================
+
+model InvoiceDocument {
+  id String @id @default(cuid())
+
+  // Nom original fourni par l'utilisateur
+  originalName String
+
+  // Nom unique genere par le backend
+  storedName String @unique
+
+  // Type MIME verifie cote serveur
+  mimeType String
+
+  // Taille du fichier en octets
+  size Int
+
+  // Chemin relatif depuis le repertoire backend
+  relativePath String @unique
+
+  createdAt DateTime @default(now())
+
+  invoiceId String
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
 }
