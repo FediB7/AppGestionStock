@@ -78,109 +78,118 @@ function validateMovementData(input) {
 }
 
 /**
- * Enregistre un mouvement et met à jour le stock
- * dans une transaction SQLite unique.
+ * Enregistre un mouvement dans une transaction Prisma existante.
+ * Cette fonction ne crée pas elle-même de transaction.
  */
-async function registerStockMovement(input) {
+async function registerStockMovementInTransaction(tx, input) {
   const data = validateMovementData(input);
 
-  try {
-    return await prisma.$transaction(async (tx) => {
-      // 1. Vérifier que le produit existe
-      const product = await tx.product.findUnique({
-        where: { id: data.productId },
-        select: {
-          id: true,
-          name: true,
-          reference: true,
-          quantity: true
-        }
-      });
+  // 1. Vérifier que le produit existe
+  const product = await tx.product.findUnique({
+    where: { id: data.productId },
+    select: {
+      id: true,
+      name: true,
+      reference: true,
+      quantity: true
+    }
+  });
 
-      if (!product) {
-        throw new ApiError(404, "Produit introuvable.");
+  if (!product) {
+    throw new ApiError(404, "Produit introuvable.");
+  }
+
+  // 2. Vérifier le stock disponible pour une sortie
+  if (data.type === "OUT" && product.quantity < data.quantity) {
+    throw new ApiError(
+      409,
+      "Stock insuffisant pour effectuer cette sortie.",
+      {
+        availableQuantity: product.quantity,
+        requestedQuantity: data.quantity
       }
+    );
+  }
 
-      // 2. Vérifier le stock disponible pour une sortie
-      if (data.type === "OUT" && product.quantity < data.quantity) {
-        throw new ApiError(
-          409,
-          "Stock insuffisant pour effectuer cette sortie.",
-          {
-            availableQuantity: product.quantity,
-            requestedQuantity: data.quantity
+  // 3. Modifier la quantité de manière conditionnelle
+  const stockUpdate = await tx.product.updateMany({
+    where:
+      data.type === "OUT"
+        ? {
+            id: data.productId,
+            quantity: { gte: data.quantity }
           }
-        );
-      }
+        : {
+            id: data.productId
+          },
 
-      // 3. Mettre à jour la quantité de manière conditionnelle
-      const stockUpdate = await tx.product.updateMany({
-        where:
-          data.type === "OUT"
-            ? {
-                id: data.productId,
-                quantity: { gte: data.quantity }
-              }
-            : {
-                id: data.productId
-              },
+    data: {
+      quantity:
+        data.type === "IN"
+          ? { increment: data.quantity }
+          : { decrement: data.quantity }
+    }
+  });
 
-        data: {
-          quantity:
-            data.type === "IN"
-              ? { increment: data.quantity }
-              : { decrement: data.quantity }
-        }
-      });
-
-      if (stockUpdate.count !== 1) {
-        const currentProduct = await tx.product.findUnique({
-          where: { id: data.productId },
-          select: { quantity: true }
-        });
-
-        if (!currentProduct) {
-          throw new ApiError(404, "Produit introuvable.");
-        }
-
-        throw new ApiError(
-          409,
-          "Stock insuffisant ou modifié par une autre opération.",
-          {
-            availableQuantity: currentProduct.quantity,
-            requestedQuantity: data.quantity
-          }
-        );
-      }
-
-      // 4. Créer le mouvement dans la même transaction
-      const movement = await tx.stockMovement.create({
-        data,
-        include: {
-          product: true,
-          invoice: true
-        }
-      });
-
-      // 5. Récupérer la nouvelle quantité
-      const updatedProduct = await tx.product.findUnique({
-        where: { id: data.productId }
-      });
-
-      // 6. Retourner les deux résultats
-      return {
-        movement,
-        product: updatedProduct
-      };
+  if (stockUpdate.count !== 1) {
+    const currentProduct = await tx.product.findUnique({
+      where: { id: data.productId },
+      select: { quantity: true }
     });
+
+    if (!currentProduct) {
+      throw new ApiError(404, "Produit introuvable.");
+    }
+
+    throw new ApiError(
+      409,
+      "Stock insuffisant ou modifié par une autre opération.",
+      {
+        availableQuantity: currentProduct.quantity,
+        requestedQuantity: data.quantity
+      }
+    );
+  }
+
+  // 4. Créer le mouvement dans la même transaction
+  const movement = await tx.stockMovement.create({
+    data,
+    include: {
+      product: true,
+      invoice: true
+    }
+  });
+
+  // 5. Récupérer la nouvelle quantité
+  const updatedProduct = await tx.product.findUnique({
+    where: { id: data.productId }
+  });
+
+  return {
+    movement,
+    product: updatedProduct
+  };
+}
+
+/**
+ * Enregistre un mouvement avec sa propre transaction.
+ * Utilisé notamment par les entrées et sorties manuelles.
+ */
+async function registerStockMovement(input) {
+  try {
+    return await prisma.$transaction((tx) =>
+      registerStockMovementInTransaction(tx, input)
+    );
   } catch (error) {
-    // Les erreurs métier déclenchent également le rollback.
     if (error instanceof ApiError) {
       throw error;
     }
 
     if (error.code === "P2003") {
-      throw new ApiError(404, "La facture associée ou le produit est introuvable.");
+      throw new ApiError(
+        404,
+        "La facture associée ou le produit est introuvable."
+      );
     }
 
     throw error;
@@ -227,5 +236,6 @@ async function getLowStockProducts() {
 
 module.exports = {
   registerStockMovement,
+  registerStockMovementInTransaction,
   getLowStockProducts
 };

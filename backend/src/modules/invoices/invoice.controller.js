@@ -59,10 +59,22 @@ const archiveInvoice = asyncHandler(async (req, res) => {
   });
 });
 
+// POST /api/invoices/:id/validate-stock
+const applyStockToInvoice = asyncHandler(async (req, res) => {
+  const invoice = await invoiceService.applyStockToInvoice(req.params.id);
+
+  res.status(200).json({
+    status: "success",
+    message: "Le stock a ete mis a jour depuis la facture.",
+    data: invoice
+  });
+});
+
 module.exports = {
   getAllInvoices,
   getInvoiceById,
   createInvoice,
   updateInvoice,
+  applyStockToInvoice,
   archiveInvoice
 };

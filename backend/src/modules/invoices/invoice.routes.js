@@ -42,6 +42,12 @@ router.delete(
 // INVOICE ROUTES
 // =====================================================
 
+// POST /api/invoices/:id/validate-stock
+router.post(
+  "/:id/validate-stock",
+  invoiceController.applyStockToInvoice
+);
+
 // GET /api/invoices
 router.get("/", invoiceController.getAllInvoices);
 

@@ -104,6 +104,13 @@ model Invoice {
   // DRAFT, UNPAID, PARTIALLY_PAID, PAID ou CANCELLED
   status String @default("UNPAID")
 
+  // ARCHIVE_ONLY : facture sans effet sur le stock
+  // STOCK_LINKED : facture pouvant générer des entrées de stock
+  stockMode String @default("ARCHIVE_ONLY")
+
+  // Date d'application effective des mouvements de stock
+  stockAppliedAt DateTime?
+
   notes String?
 
   supplierId String?
