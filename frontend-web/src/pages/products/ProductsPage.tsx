@@ -57,6 +57,22 @@ export default function ProductsPage() {
           {/* Bouton Exporter PDF */}
           <button
             type="button"
+            onClick={async () => {
+              try {
+                const { exportProductsToPdf } = await import(
+                  "../../services/productPdfExport"
+                );
+
+                exportProductsToPdf(filteredProducts, {
+                  search,
+                  category,
+                  availability,
+                });
+              } catch (error) {
+                console.error("Erreur lors de l'export PDF :", error);
+                window.alert("Impossible de générer le fichier PDF.");
+              }
+            }}
             className="flex items-center gap-2 rounded-lg
                       border border-gray-200 bg-white
                       px-3 py-2.5 text-xs font-medium
