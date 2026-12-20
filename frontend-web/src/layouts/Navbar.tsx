@@ -1,9 +1,11 @@
+
 import { NavLink } from "react-router";
 
 const menuItems = [
   { name: "Vue générale", path: "/" },
   { name: "Produits", path: "/produits" },
   { name: "Factures", path: "/factures" },
+  { name: "Mouvements", path: "/mouvements" },
   { name: "Dettes clients", path: "/dettes-clients" },
   { name: "Dettes fournisseurs", path: "/dettes-fournisseurs" },
 ];
@@ -11,10 +13,10 @@ const menuItems = [
 export default function Navbar() {
   return (
     <nav className="w-full border-b border-[#E5E1F5] bg-lavender">
-
-      <div className="flex min-h-[64px] items-stretch gap-1
-                      overflow-x-auto px-5 md:px-8">
-
+      <div
+        className="flex min-h-[64px] items-stretch gap-1
+                   overflow-x-auto px-5 md:px-8"
+      >
         {menuItems.map((item) => (
           <NavLink
             key={item.path}
@@ -33,7 +35,6 @@ export default function Navbar() {
             {item.name}
           </NavLink>
         ))}
-
       </div>
     </nav>
   );

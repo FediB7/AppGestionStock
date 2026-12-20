@@ -1,40 +1,190 @@
-import { useMemo, useState } from "react";
+
+import { useEffect, useMemo, useState } from "react";
 
 import {
   Search,
   ScanLine,
   FileText,
   MoreHorizontal,
+  Download,
 } from "lucide-react";
 
 import PageHeader from "../../components/ui/PageHeader";
 import StatCard from "../../components/ui/StatCard";
 import StatusBadge from "../../components/ui/StatusBadge";
 
-import { invoices } from "../../data/mockData";
+import {
+  getAllInvoices,
+  getInvoiceById,
+  type Invoice,
+  type InvoiceFilters,
+} from "../../services/invoiceService";
+
+// =====================================================
+// FORMATTERS
+// =====================================================
+
+function getInvoiceParty(invoice: Invoice): string {
+  return invoice.supplier?.name ?? invoice.customer?.name ?? "—";
+}
+
+function getInvoiceTypeLabel(type: Invoice["type"]): string {
+  return type === "PURCHASE"
+    ? "Facture fournisseur"
+    : "Facture client";
+}
+
+function getInvoiceSourceLabel(source: Invoice["source"]): string {
+  const labels: Record<Invoice["source"], string> = {
+    MANUAL: "Ajout manuel",
+    SCAN: "Scannée",
+    IMPORT: "Importée",
+  };
+
+  return labels[source];
+}
+
+function getInvoiceStatusLabel(status: Invoice["status"]): string {
+  const labels: Record<Invoice["status"], string> = {
+    DRAFT: "Brouillon",
+    UNPAID: "En attente",
+    PARTIALLY_PAID: "Partiellement payée",
+    PAID: "Payée",
+    CANCELLED: "Annulée",
+  };
+
+  return labels[status];
+}
+
+function formatInvoiceAmount(amount: number): string {
+  return `${new Intl.NumberFormat("fr-TN", {
+    minimumFractionDigits: 3,
+    maximumFractionDigits: 3,
+  }).format(amount)} DT`;
+}
+
+function formatInvoiceDate(value: string): string {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+
+  return new Intl.DateTimeFormat("fr-TN", {
+    dateStyle: "medium",
+    timeZone: "Africa/Tunis",
+  }).format(date);
+}
+
+// =====================================================
+// PAGE
+// =====================================================
 
 export default function PurchaseInvoicesPage() {
+  // Data
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+
+  // Loading and error states
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Filters
   const [search, setSearch] = useState("");
   const [type, setType] = useState("Toutes");
   const [source, setSource] = useState("Toutes");
   const [status, setStatus] = useState("Tous");
 
-  // Recherche et filtres
+  // PDF export state
+  const [exportingInvoiceId, setExportingInvoiceId] =
+    useState<string | null>(null);
+
+  // =====================================================
+  // LOAD INVOICES FROM BACKEND
+  // =====================================================
+
+  useEffect(() => {
+    let cancelled = false;
+
+    getAllInvoices()
+      .then((data) => {
+        if (!cancelled) {
+          setInvoices(data);
+          setError(null);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Impossible de charger les factures."
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // =====================================================
+  // STATISTICS
+  // =====================================================
+
+  const scannedInvoices = invoices.filter(
+    (invoice) => invoice.source === "SCAN"
+  ).length;
+
+  const manualInvoices = invoices.filter(
+    (invoice) => invoice.source === "MANUAL"
+  ).length;
+
+  // =====================================================
+  // SEARCH AND FILTERS
+  // =====================================================
+
   const filteredInvoices = useMemo(() => {
     return invoices.filter((invoice) => {
+      const party = getInvoiceParty(invoice);
+
       const matchesSearch =
-        `${invoice.reference} ${invoice.party}`
+        `${invoice.invoiceNumber} ${party}`
           .toLowerCase()
-          .includes(search.toLowerCase());
+          .includes(search.trim().toLowerCase());
 
       const matchesType =
-        type === "Toutes" || invoice.type === type;
+        type === "Toutes" ||
+        (type === "Facture fournisseur" &&
+          invoice.type === "PURCHASE") ||
+        (type === "Facture client" &&
+          invoice.type === "SALE");
 
       const matchesSource =
-        source === "Toutes" || invoice.source === source;
+        source === "Toutes" ||
+        (source === "Scannée" &&
+          invoice.source === "SCAN") ||
+        (source === "Ajout manuel" &&
+          invoice.source === "MANUAL") ||
+        (source === "Importée" &&
+          invoice.source === "IMPORT");
 
       const matchesStatus =
-        status === "Tous" || invoice.status === status;
+        status === "Tous" ||
+        (status === "Payée" &&
+          invoice.status === "PAID") ||
+        (status === "Partiellement payée" &&
+          invoice.status === "PARTIALLY_PAID") ||
+        (status === "En attente" &&
+          invoice.status === "UNPAID") ||
+        (status === "Brouillon" &&
+          invoice.status === "DRAFT") ||
+        (status === "Annulée" &&
+          invoice.status === "CANCELLED");
 
       return (
         matchesSearch &&
@@ -43,9 +193,12 @@ export default function PurchaseInvoicesPage() {
         matchesStatus
       );
     });
-  }, [search, type, source, status]);
+  }, [invoices, search, type, source, status]);
 
-  // Réinitialiser les filtres
+  // =====================================================
+  // RESET FILTERS
+  // =====================================================
+
   const resetFilters = () => {
     setSearch("");
     setType("Toutes");
@@ -53,10 +206,104 @@ export default function PurchaseInvoicesPage() {
     setStatus("Tous");
   };
 
+  // =====================================================
+  // GET ACTIVE API FILTERS
+  // =====================================================
+
+  const getActiveInvoiceFilters = (): InvoiceFilters => {
+    const filters: InvoiceFilters = {};
+
+    if (type === "Facture fournisseur") {
+      filters.type = "PURCHASE";
+    } else if (type === "Facture client") {
+      filters.type = "SALE";
+    }
+
+    if (source === "Scannée") {
+      filters.source = "SCAN";
+    } else if (source === "Ajout manuel") {
+      filters.source = "MANUAL";
+    } else if (source === "Importée") {
+      filters.source = "IMPORT";
+    }
+
+    if (status === "Payée") {
+      filters.status = "PAID";
+    } else if (status === "Partiellement payée") {
+      filters.status = "PARTIALLY_PAID";
+    } else if (status === "En attente") {
+      filters.status = "UNPAID";
+    } else if (status === "Brouillon") {
+      filters.status = "DRAFT";
+    } else if (status === "Annulée") {
+      filters.status = "CANCELLED";
+    }
+
+    return filters;
+  };
+
+  // =====================================================
+  // EXPORT INVOICE LIST PDF
+  // =====================================================
+
+  const handleExportInvoicesPdf = async () => {
+    try {
+      const { exportInvoicesToPdf } = await import(
+        "../../services/documentPdfExport"
+      );
+
+      exportInvoicesToPdf(filteredInvoices, {
+        ...getActiveInvoiceFilters(),
+        search: search.trim(),
+      });
+    } catch (err) {
+      console.error("Erreur export liste factures :", err);
+
+      window.alert(
+        "Impossible de générer le PDF des factures."
+      );
+    }
+  };
+
+  // =====================================================
+  // EXPORT SINGLE INVOICE DETAIL PDF
+  // =====================================================
+
+  const handleExportInvoiceDetailsPdf = async (
+    invoiceId: string
+  ) => {
+    setExportingInvoiceId(invoiceId);
+
+    try {
+      // Get complete invoice details from backend
+      const invoice = await getInvoiceById(invoiceId);
+
+      // Load PDF service only when needed
+      const { exportInvoiceDetailsToPdf } = await import(
+        "../../services/documentPdfExport"
+      );
+
+      exportInvoiceDetailsToPdf(invoice);
+    } catch (err) {
+      console.error("Erreur export détail facture :", err);
+
+      window.alert(
+        "Impossible de générer le PDF de cette facture."
+      );
+    } finally {
+      setExportingInvoiceId(null);
+    }
+  };
+
+  // =====================================================
+  // RENDER
+  // =====================================================
+
   return (
     <div className="space-y-6">
 
-      {/* EN-TÊTE */}
+      {/* HEADER */}
+
       <PageHeader
         title="Factures"
         description="Consultez les documents et leur état de traitement."
@@ -73,38 +320,41 @@ export default function PurchaseInvoicesPage() {
         }
       />
 
-      {/* STATISTIQUES */}
+      {/* STATISTICS */}
+
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
 
         <StatCard
           title="Toutes les factures"
-          value="128"
+          value={String(invoices.length)}
           description="Factures enregistrées"
           accent="text-secondary"
         />
 
         <StatCard
           title="Scannées"
-          value="86"
+          value={String(scannedInvoices)}
           description="Importées depuis un document"
         />
 
         <StatCard
           title="Ajoutées manuellement"
-          value="42"
-          description="Saisie directe"
+          value={String(manualInvoices)}
+          description="Factures saisies directement"
         />
 
       </div>
 
-      {/* RECHERCHE ET FILTRES */}
+      {/* SEARCH AND FILTERS */}
+
       <section
         className="flex flex-wrap items-center gap-3
                    rounded-2xl border border-gray-200
                    bg-white p-4"
       >
 
-        {/* Recherche */}
+        {/* SEARCH */}
+
         <div
           className="flex min-w-[230px] flex-1 items-center gap-2
                      rounded-lg border border-gray-200 px-3 py-2.5"
@@ -120,7 +370,8 @@ export default function PurchaseInvoicesPage() {
           />
         </div>
 
-        {/* Type */}
+        {/* TYPE */}
+
         <select
           value={type}
           onChange={(e) => setType(e.target.value)}
@@ -128,15 +379,18 @@ export default function PurchaseInvoicesPage() {
                      bg-white px-3 py-2.5 text-sm text-brand"
         >
           <option value="Toutes">Tous les types</option>
+
           <option value="Facture fournisseur">
             Facture fournisseur
           </option>
+
           <option value="Facture client">
             Facture client
           </option>
         </select>
 
-        {/* Origine */}
+        {/* SOURCE */}
+
         <select
           value={source}
           onChange={(e) => setSource(e.target.value)}
@@ -146,9 +400,11 @@ export default function PurchaseInvoicesPage() {
           <option value="Toutes">Toutes les origines</option>
           <option value="Scannée">Scannée</option>
           <option value="Ajout manuel">Ajout manuel</option>
+          <option value="Importée">Importée</option>
         </select>
 
-        {/* Statut */}
+        {/* STATUS */}
+
         <select
           value={status}
           onChange={(e) => setStatus(e.target.value)}
@@ -157,13 +413,18 @@ export default function PurchaseInvoicesPage() {
         >
           <option value="Tous">Tous les statuts</option>
           <option value="Payée">Payée</option>
+
           <option value="Partiellement payée">
             Partiellement payée
           </option>
+
           <option value="En attente">En attente</option>
+          <option value="Brouillon">Brouillon</option>
+          <option value="Annulée">Annulée</option>
         </select>
 
-        {/* Réinitialisation */}
+        {/* RESET */}
+
         <button
           type="button"
           onClick={resetFilters}
@@ -175,7 +436,8 @@ export default function PurchaseInvoicesPage() {
 
       </section>
 
-      {/* LISTE DES FACTURES */}
+      {/* INVOICES LIST */}
+
       <section>
 
         <div className="mb-4 flex flex-wrap items-center
@@ -191,179 +453,265 @@ export default function PurchaseInvoicesPage() {
             </p>
           </div>
 
-          <span className="rounded-full bg-lavender px-3 py-1
-                           text-xs font-medium text-secondary">
-            {filteredInvoices.length} factures
-          </span>
+          {/* RESULT COUNT + PDF EXPORT */}
 
-        </div>
+          <div className="flex flex-wrap items-center gap-3">
 
-        {/* GRILLE DES CARTES */}
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-
-          {filteredInvoices.map((invoice) => (
-
-            <article
-              key={invoice.id}
-              className="rounded-2xl border border-gray-200
-                         bg-white p-5 transition-shadow
-                         hover:shadow-sm"
+            <span
+              className="rounded-full bg-lavender px-3 py-1
+                         text-xs font-medium text-secondary"
             >
+              {filteredInvoices.length} factures
+            </span>
 
-              {/* INFORMATIONS PRINCIPALES */}
-              <div className="flex items-start justify-between gap-3">
+            <button
+              type="button"
+              onClick={handleExportInvoicesPdf}
+              disabled={loading || Boolean(error)}
+              className="flex items-center gap-2 rounded-lg
+                         border border-gray-200 bg-white
+                         px-3 py-2 text-xs font-medium text-secondary
+                         transition-colors hover:bg-lavender
+                         disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Download size={15} />
+              Exporter la liste PDF
+            </button>
 
-                <div className="flex min-w-0 items-center gap-3">
-
-                  <div
-                    className="flex h-11 w-11 shrink-0 items-center
-                               justify-center rounded-xl bg-lavender
-                               text-secondary"
-                  >
-                    <FileText size={21} />
-                  </div>
-
-                  <div className="min-w-0">
-
-                    <h3 className="truncate text-sm font-bold text-brand">
-                      {invoice.reference}
-                    </h3>
-
-                    <p className="mt-1 truncate text-xs text-gray-500">
-                      {invoice.party}
-                    </p>
-
-                  </div>
-
-                </div>
-
-                <StatusBadge status={invoice.status} />
-
-              </div>
-
-              {/* TYPE ET ORIGINE */}
-              <div className="mt-4 flex flex-wrap gap-2">
-
-                <span
-                  className="rounded-full bg-blue-50 px-3 py-1
-                             text-[10px] font-medium text-blue-700"
-                >
-                  {invoice.type}
-                </span>
-
-                <span
-                  className="rounded-full bg-lavender px-3 py-1
-                             text-[10px] font-medium text-secondary"
-                >
-                  {invoice.source}
-                </span>
-
-              </div>
-
-              <div className="my-4 border-t border-gray-100" />
-
-              {/* MONTANT ET DATE */}
-              <div className="grid grid-cols-2 gap-4">
-
-                <div>
-                  <p className="text-[10px] font-medium text-gray-400">
-                    MONTANT TOTAL
-                  </p>
-
-                  <p className="mt-1 text-base font-bold text-brand">
-                    {invoice.amount}
-                  </p>
-                </div>
-
-                <div>
-                  <p className="text-[10px] font-medium text-gray-400">
-                    DATE DE FACTURE
-                  </p>
-
-                  <p className="mt-1 text-sm font-medium text-brand">
-                    {invoice.date}
-                  </p>
-                </div>
-
-              </div>
-
-              <div className="my-4 border-t border-gray-100" />
-
-              {/* ACTIONS */}
-              <div className="flex flex-wrap items-center
-                              justify-between gap-3">
-
-                <p className="text-[10px] font-medium text-emerald-600">
-                  Document enregistré
-                </p>
-
-                <div className="flex items-center gap-2">
-
-                  <button
-                    type="button"
-                    className="rounded-lg bg-lavender px-3 py-2
-                               text-xs font-medium text-secondary
-                               hover:bg-[#e4e0ff]"
-                  >
-                    Consulter
-                  </button>
-                  
-                  <button
-                    className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-brand
-                              transition-all duration-200
-                              hover:border-secondary hover:bg-lavender hover:text-secondary
-                              active:scale-95 cursor-pointer"
-                  >
-                    Modifier
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-label="Plus d'actions"
-                    className="rounded-lg p-2 text-gray-400
-                               hover:bg-gray-100"
-                  >
-                    <MoreHorizontal size={17} />
-                  </button>
-
-                </div>
-
-              </div>
-
-            </article>
-
-          ))}
+          </div>
 
         </div>
 
-        {/* AUCUN RÉSULTAT */}
-        {filteredInvoices.length === 0 && (
+        {/* LOADING */}
+
+        {loading && (
           <div
             className="rounded-2xl border border-gray-200
                        bg-white p-10 text-center"
           >
-            <FileText
-              size={32}
-              className="mx-auto text-gray-300"
-            />
-
-            <p className="mt-3 text-sm font-medium text-brand">
-              Aucune facture trouvée
+            <p className="text-sm text-gray-500">
+              Chargement des factures...
             </p>
-
-            <p className="mt-1 text-xs text-gray-500">
-              Essayez de modifier vos critères de recherche.
-            </p>
-
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="mt-4 text-xs font-medium text-secondary
-                         hover:underline"
-            >
-              Réinitialiser les filtres
-            </button>
           </div>
+        )}
+
+        {/* ERROR */}
+
+        {error && !loading && (
+          <div
+            className="rounded-2xl border border-red-200
+                       bg-red-50 p-6 text-center"
+          >
+            <p className="text-sm font-medium text-red-600">
+              Erreur lors du chargement des factures
+            </p>
+
+            <p className="mt-2 text-xs text-red-500">
+              {error}
+            </p>
+          </div>
+        )}
+
+        {/* INVOICE CARDS */}
+
+        {!loading && !error && (
+          <>
+
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+
+              {filteredInvoices.map((invoice) => (
+
+                <article
+                  key={invoice.id}
+                  className="rounded-2xl border border-gray-200
+                             bg-white p-5 transition-shadow
+                             hover:shadow-sm"
+                >
+
+                  {/* MAIN INFORMATION */}
+
+                  <div className="flex items-start justify-between gap-3">
+
+                    <div className="flex min-w-0 items-center gap-3">
+
+                      <div
+                        className="flex h-11 w-11 shrink-0 items-center
+                                   justify-center rounded-xl bg-lavender
+                                   text-secondary"
+                      >
+                        <FileText size={21} />
+                      </div>
+
+                      <div className="min-w-0">
+
+                        <h3 className="truncate text-sm font-bold text-brand">
+                          {invoice.invoiceNumber}
+                        </h3>
+
+                        <p className="mt-1 truncate text-xs text-gray-500">
+                          {getInvoiceParty(invoice)}
+                        </p>
+
+                      </div>
+
+                    </div>
+
+                    <StatusBadge
+                      status={getInvoiceStatusLabel(invoice.status)}
+                    />
+
+                  </div>
+
+                  {/* TYPE AND SOURCE */}
+
+                  <div className="mt-4 flex flex-wrap gap-2">
+
+                    <span
+                      className="rounded-full bg-blue-50 px-3 py-1
+                                 text-[10px] font-medium text-blue-700"
+                    >
+                      {getInvoiceTypeLabel(invoice.type)}
+                    </span>
+
+                    <span
+                      className="rounded-full bg-lavender px-3 py-1
+                                 text-[10px] font-medium text-secondary"
+                    >
+                      {getInvoiceSourceLabel(invoice.source)}
+                    </span>
+
+                  </div>
+
+                  <div className="my-4 border-t border-gray-100" />
+
+                  {/* AMOUNT AND DATE */}
+
+                  <div className="grid grid-cols-2 gap-4">
+
+                    <div>
+                      <p className="text-[10px] font-medium text-gray-400">
+                        MONTANT TOTAL
+                      </p>
+
+                      <p className="mt-1 text-base font-bold text-brand">
+                        {formatInvoiceAmount(invoice.totalAmount)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-[10px] font-medium text-gray-400">
+                        DATE DE FACTURE
+                      </p>
+
+                      <p className="mt-1 text-sm font-medium text-brand">
+                        {formatInvoiceDate(invoice.invoiceDate)}
+                      </p>
+                    </div>
+
+                  </div>
+
+                  <div className="my-4 border-t border-gray-100" />
+
+                  {/* ACTIONS */}
+
+                  <div className="flex flex-wrap items-center
+                                  justify-between gap-3">
+
+                    <p className="text-[10px] font-medium text-emerald-600">
+                      Facture enregistrée
+                    </p>
+
+                    <div className="flex items-center gap-2">
+
+                      {/* PDF DETAILS */}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleExportInvoiceDetailsPdf(invoice.id)
+                        }
+                        disabled={exportingInvoiceId === invoice.id}
+                        className="flex items-center gap-2 rounded-lg
+                                   bg-lavender px-3 py-2
+                                   text-xs font-medium text-secondary
+                                   hover:bg-[#e4e0ff]
+                                   disabled:cursor-not-allowed
+                                   disabled:opacity-50"
+                      >
+                        <Download size={14} />
+
+                        {exportingInvoiceId === invoice.id
+                          ? "Génération..."
+                          : "PDF détail"}
+                      </button>
+
+                      {/* MODIFY */}
+
+                      <button
+                        type="button"
+                        className="rounded-lg border border-gray-200
+                                   bg-white px-3 py-2 text-sm font-medium
+                                   text-brand transition-all duration-200
+                                   hover:border-secondary hover:bg-lavender
+                                   hover:text-secondary active:scale-95
+                                   cursor-pointer"
+                      >
+                        Modifier
+                      </button>
+
+                      {/* MORE ACTIONS */}
+
+                      <button
+                        type="button"
+                        aria-label="Plus d'actions"
+                        className="rounded-lg p-2 text-gray-400
+                                   hover:bg-gray-100"
+                      >
+                        <MoreHorizontal size={17} />
+                      </button>
+
+                    </div>
+
+                  </div>
+
+                </article>
+
+              ))}
+
+            </div>
+
+            {/* EMPTY RESULT */}
+
+            {filteredInvoices.length === 0 && (
+              <div
+                className="rounded-2xl border border-gray-200
+                           bg-white p-10 text-center"
+              >
+                <FileText
+                  size={32}
+                  className="mx-auto text-gray-300"
+                />
+
+                <p className="mt-3 text-sm font-medium text-brand">
+                  Aucune facture trouvée
+                </p>
+
+                <p className="mt-1 text-xs text-gray-500">
+                  Essayez de modifier vos critères de recherche.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="mt-4 text-xs font-medium text-secondary
+                             hover:underline"
+                >
+                  Réinitialiser les filtres
+                </button>
+              </div>
+            )}
+
+          </>
         )}
 
       </section>
