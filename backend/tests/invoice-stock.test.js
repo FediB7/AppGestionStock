@@ -1,11 +1,10 @@
-
-const { describe, it, before, after } = require("node:test");
+﻿const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 
-// Toujours utiliser la base dédiée aux tests.
+// Les tests utilisent exclusivement la base dédiée.
 const testDatabasePath = path.join(__dirname, "..", "test-scrum35.db");
 
 if (!fs.existsSync(testDatabasePath)) {
@@ -16,13 +15,14 @@ if (!fs.existsSync(testDatabasePath)) {
 
 process.env.DATABASE_URL = "file:./test-scrum35.db";
 
-// Ces modules sont chargés après la configuration de DATABASE_URL.
+// Charger Prisma après avoir défini DATABASE_URL.
 const prisma = require("../src/config/database");
 const invoiceService = require("../src/modules/invoices/invoice.service");
 
 describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
   let category;
   let supplier;
+  let customer;
   let product;
   let secondProduct;
   let suffix;
@@ -42,6 +42,12 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     supplier = await prisma.supplier.create({
       data: {
         name: `SCRUM35-SUPPLIER-${suffix}`
+      }
+    });
+
+    customer = await prisma.customer.create({
+      data: {
+        name: `SCRUM35-CUSTOMER-${suffix}`
       }
     });
 
@@ -108,6 +114,12 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
         });
       }
 
+      if (customer) {
+        await prisma.customer.delete({
+          where: { id: customer.id }
+        });
+      }
+
       if (category) {
         await prisma.category.delete({
           where: { id: category.id }
@@ -146,14 +158,12 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     });
 
     invoiceIds.push(invoice.id);
-
     return invoice;
   }
 
-  it("STOCK_LINKED : la création ne modifie pas le stock, mais la validation l'augmente une seule fois", async () => {
+  it("PURCHASE STOCK_LINKED : la création ne modifie pas le stock et la validation l'augmente une seule fois", async () => {
     const invoiceQuantity = 6;
 
-    // 1. Créer la facture liée au stock.
     const invoice = await createPurchaseInvoice(
       "STOCK_LINKED",
       invoiceQuantity
@@ -161,8 +171,6 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
 
     assert.equal(invoice.stockMode, "STOCK_LINKED");
     assert.equal(invoice.stockAppliedAt, null);
-
-    // La simple création ne doit rien modifier.
     assert.equal(await getProductQuantity(), initialQuantity);
 
     assert.equal(
@@ -172,19 +180,15 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
       0
     );
 
-    // 2. Valider explicitement le stock.
     const validatedInvoice =
       await invoiceService.applyStockToInvoice(invoice.id);
 
     assert.ok(validatedInvoice.stockAppliedAt);
-
-    // 20 + 6 = 26.
     assert.equal(
       await getProductQuantity(),
       initialQuantity + invoiceQuantity
     );
 
-    // 3. Vérifier le mouvement généré.
     const movements = await prisma.stockMovement.findMany({
       where: { invoiceId: invoice.id }
     });
@@ -194,13 +198,11 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     assert.equal(movements[0].quantity, invoiceQuantity);
     assert.equal(movements[0].source, "INVOICE");
 
-    // 4. La deuxième validation doit être refusée.
     await assert.rejects(
       () => invoiceService.applyStockToInvoice(invoice.id),
       /stock a deja ete applique/i
     );
 
-    // Le stock et le nombre de mouvements doivent rester inchangés.
     assert.equal(
       await getProductQuantity(),
       initialQuantity + invoiceQuantity
@@ -214,8 +216,7 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     );
   });
 
-  it("STOCK_LINKED : une erreur sur la deuxième ligne annule toute la transaction", async () => {
-    // Créer un deuxième produit.
+  it("PURCHASE STOCK_LINKED : une erreur sur la deuxième ligne annule toute la transaction", async () => {
     secondProduct = await prisma.product.create({
       data: {
         reference: `SCRUM35-ROLLBACK-${suffix}`,
@@ -231,7 +232,6 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     const primaryQuantityBefore = await getProductQuantity();
     const secondQuantityBefore = secondProduct.quantity;
 
-    // Créer une facture de deux lignes.
     const invoice = await invoiceService.createInvoice({
       invoiceNumber: `SCRUM35-ROLLBACK-${randomUUID()}`,
       type: "PURCHASE",
@@ -253,14 +253,10 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
 
     invoiceIds.push(invoice.id);
 
-    // Vérifier qu'aucun stock n'a changé à la création.
     assert.equal(await getProductQuantity(), primaryQuantityBefore);
 
-    // Créer un déclencheur SQLite qui provoque une erreur
-    // à partir du deuxième mouvement de cette facture.
     const Database = require("better-sqlite3");
     const db = new Database(testDatabasePath);
-
     const triggerName = "scrum35_force_second_movement_failure";
     const safeInvoiceId = invoice.id.replace(/'/g, "''");
 
@@ -283,12 +279,10 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     }
 
     try {
-      // La validation doit échouer au deuxième mouvement.
       await assert.rejects(
         () => invoiceService.applyStockToInvoice(invoice.id)
       );
     } finally {
-      // Toujours supprimer le déclencheur de test.
       const cleanupDb = new Database(testDatabasePath);
 
       try {
@@ -300,10 +294,8 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
       }
     }
 
-    // Le premier produit doit avoir conservé sa quantité initiale.
     assert.equal(await getProductQuantity(), primaryQuantityBefore);
 
-    // Le deuxième produit doit également être inchangé.
     const secondProductAfter = await prisma.product.findUnique({
       where: { id: secondProduct.id },
       select: { quantity: true }
@@ -311,7 +303,6 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
 
     assert.equal(secondProductAfter.quantity, secondQuantityBefore);
 
-    // Aucun mouvement ne doit avoir été conservé.
     assert.equal(
       await prisma.stockMovement.count({
         where: { invoiceId: invoice.id }
@@ -319,7 +310,6 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
       0
     );
 
-    // La date de validation doit également avoir été annulée.
     const invoiceAfter = await prisma.invoice.findUnique({
       where: { id: invoice.id },
       select: { stockAppliedAt: true }
@@ -328,12 +318,10 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     assert.equal(invoiceAfter.stockAppliedAt, null);
   });
 
-  it("ARCHIVE_ONLY : l'archivage d'une facture ne modifie jamais le stock", async () => {
+  it("ARCHIVE_ONLY : une facture fournisseur ne modifie jamais le stock", async () => {
     const invoiceQuantity = 10;
-
     const quantityBefore = await getProductQuantity();
 
-    // 1. Créer une facture archive-only.
     const invoice = await createPurchaseInvoice(
       "ARCHIVE_ONLY",
       invoiceQuantity
@@ -341,11 +329,8 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
 
     assert.equal(invoice.stockMode, "ARCHIVE_ONLY");
     assert.equal(invoice.stockAppliedAt, null);
-
-    // La création ne doit rien modifier.
     assert.equal(await getProductQuantity(), quantityBefore);
 
-    // 2. Tenter d'appliquer son stock : cela doit être refusé.
     await assert.rejects(
       () => invoiceService.applyStockToInvoice(invoice.id),
       /ARCHIVE_ONLY/i
@@ -353,7 +338,6 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
 
     assert.equal(await getProductQuantity(), quantityBefore);
 
-    // 3. La facture est annulée, puis archivée.
     await invoiceService.updateInvoice(invoice.id, {
       status: "CANCELLED"
     });
@@ -362,8 +346,6 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
       await invoiceService.archiveInvoice(invoice.id);
 
     assert.ok(archivedInvoice.archivedAt);
-
-    // 4. Vérifier l'absence totale d'effet sur le stock.
     assert.equal(await getProductQuantity(), quantityBefore);
 
     assert.equal(
@@ -376,22 +358,17 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     assert.equal(archivedInvoice.stockAppliedAt, null);
   });
 
-  it("STOCK_LINKED : une facture ne peut pas etre convertie en vente", async () => {
+  it("STOCK_LINKED : une facture ne peut pas changer de type", async () => {
     const quantityBefore = await getProductQuantity();
-
-    const invoice = await createPurchaseInvoice(
-      "STOCK_LINKED",
-      2
-    );
+    const invoice = await createPurchaseInvoice("STOCK_LINKED", 2);
 
     await assert.rejects(
       () => invoiceService.updateInvoice(invoice.id, {
         type: "SALE"
       }),
-      /STOCK_LINKED ne peut pas etre convertie/i
+      /STOCK_LINKED ne peut pas changer de type/i
     );
 
-    // La facture reste liée à un approvisionnement.
     const unchangedInvoice = await prisma.invoice.findUnique({
       where: { id: invoice.id },
       select: { type: true, stockMode: true }
@@ -399,8 +376,6 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
 
     assert.equal(unchangedInvoice.type, "PURCHASE");
     assert.equal(unchangedInvoice.stockMode, "STOCK_LINKED");
-
-    // Aucune modification du stock.
     assert.equal(await getProductQuantity(), quantityBefore);
 
     assert.equal(
@@ -411,27 +386,144 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     );
   });
 
-  it("SALE : le mode STOCK_LINKED est interdit", async () => {
+  it("SALE STOCK_LINKED : la validation diminue le stock une seule fois", async () => {
+    const invoiceQuantity = 4;
+    const quantityBefore = await getProductQuantity();
+
+    const invoice = await invoiceService.createInvoice({
+      invoiceNumber: `SCRUM35-SALE-${randomUUID()}`,
+      type: "SALE",
+      source: "MANUAL",
+      status: "UNPAID",
+      customerId: customer.id,
+      stockMode: "STOCK_LINKED",
+      items: [
+        {
+          productId: product.id,
+          quantity: invoiceQuantity,
+          unitPrice: 15
+        }
+      ]
+    });
+
+    invoiceIds.push(invoice.id);
+
+    assert.equal(invoice.type, "SALE");
+    assert.equal(invoice.stockMode, "STOCK_LINKED");
+    assert.equal(invoice.stockAppliedAt, null);
+    assert.equal(await getProductQuantity(), quantityBefore);
+
+    assert.equal(
+      await prisma.stockMovement.count({
+        where: { invoiceId: invoice.id }
+      }),
+      0
+    );
+
+    const validatedInvoice =
+      await invoiceService.applyStockToInvoice(invoice.id);
+
+    assert.ok(validatedInvoice.stockAppliedAt);
+    assert.equal(
+      await getProductQuantity(),
+      quantityBefore - invoiceQuantity
+    );
+
+    const movements = await prisma.stockMovement.findMany({
+      where: { invoiceId: invoice.id }
+    });
+
+    assert.equal(movements.length, 1);
+    assert.equal(movements[0].type, "OUT");
+    assert.equal(movements[0].quantity, invoiceQuantity);
+    assert.equal(movements[0].source, "INVOICE");
+
     await assert.rejects(
-      () =>
-        invoiceService.createInvoice({
-          invoiceNumber: `SCRUM35-SALE-${randomUUID()}`,
-          type: "SALE",
-          stockMode: "STOCK_LINKED",
-          items: [
-            {
-              productId: product.id,
-              quantity: 1,
-              unitPrice: 15
-            }
-          ]
-        }),
-      /facture de vente ne peut pas utiliser le mode STOCK_LINKED/i
+      () => invoiceService.applyStockToInvoice(invoice.id),
+      /stock a deja ete applique/i
     );
 
     assert.equal(
       await getProductQuantity(),
-      initialQuantity + 6
+      quantityBefore - invoiceQuantity
     );
+
+    assert.equal(
+      await prisma.stockMovement.count({
+        where: { invoiceId: invoice.id }
+      }),
+      1
+    );
+  });
+
+  it("SALE STOCK_LINKED : un stock insuffisant annule toute la transaction", async () => {
+    assert.ok(secondProduct, "Le deuxième produit de test doit exister.");
+
+    const primaryQuantityBefore = await getProductQuantity();
+
+    const secondProductBefore = await prisma.product.findUnique({
+      where: { id: secondProduct.id },
+      select: { quantity: true }
+    });
+
+    assert.ok(secondProductBefore);
+    assert.ok(primaryQuantityBefore >= 2);
+    assert.ok(secondProductBefore.quantity < 8);
+
+    const invoice = await invoiceService.createInvoice({
+      invoiceNumber: `SCRUM35-SALE-ROLLBACK-${randomUUID()}`,
+      type: "SALE",
+      source: "MANUAL",
+      status: "UNPAID",
+      customerId: customer.id,
+      stockMode: "STOCK_LINKED",
+      items: [
+        {
+          productId: product.id,
+          quantity: 2,
+          unitPrice: 15
+        },
+        {
+          productId: secondProduct.id,
+          quantity: 8,
+          unitPrice: 12
+        }
+      ]
+    });
+
+    invoiceIds.push(invoice.id);
+
+    assert.equal(await getProductQuantity(), primaryQuantityBefore);
+
+    await assert.rejects(
+      () => invoiceService.applyStockToInvoice(invoice.id),
+      /stock insuffisant/i
+    );
+
+    assert.equal(await getProductQuantity(), primaryQuantityBefore);
+
+    const secondProductAfter = await prisma.product.findUnique({
+      where: { id: secondProduct.id },
+      select: { quantity: true }
+    });
+
+    assert.equal(
+      secondProductAfter.quantity,
+      secondProductBefore.quantity
+    );
+
+    assert.equal(
+      await prisma.stockMovement.count({
+        where: { invoiceId: invoice.id }
+      }),
+      0
+    );
+
+    const invoiceAfter = await prisma.invoice.findUnique({
+      where: { id: invoice.id },
+      select: { stockAppliedAt: true }
+    });
+
+    assert.equal(invoiceAfter.stockAppliedAt, null);
   });
 });

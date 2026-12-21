@@ -1,4 +1,4 @@
-const prisma = require("../../config/database");
+﻿const prisma = require("../../config/database");
 const ApiError = require("../../shared/utils/ApiError");
 const stockService = require("../stock/stock.service");
 
@@ -411,6 +411,7 @@ function validateCreateInput(input) {
   );
 
   const type = validateEnum(input.type, VALID_TYPES, "Le type");
+
   const stockMode = input.stockMode === undefined
     ? "ARCHIVE_ONLY"
     : validateEnum(
@@ -418,13 +419,6 @@ function validateCreateInput(input) {
         VALID_STOCK_MODES,
         "Le mode de stock"
       );
-
-  if (type === "SALE" && stockMode === "STOCK_LINKED") {
-    throw new ApiError(
-      400,
-      "Une facture de vente ne peut pas utiliser le mode STOCK_LINKED."
-    );
-  }
 
   const source = input.source === undefined
     ? "MANUAL"
@@ -455,19 +449,31 @@ function validateCreateInput(input) {
   };
 
   if (input.invoiceDate !== undefined) {
-    data.invoiceDate = normalizeDate(input.invoiceDate, "invoiceDate");
+    data.invoiceDate = normalizeDate(
+      input.invoiceDate,
+      "invoiceDate"
+    );
   }
 
   if (input.dueDate !== undefined) {
-    data.dueDate = normalizeDate(input.dueDate, "dueDate", true);
+    data.dueDate = normalizeDate(
+      input.dueDate,
+      "dueDate",
+      true
+    );
   }
 
   if (input.notes !== undefined) {
     if (input.notes !== null && typeof input.notes !== "string") {
-      throw new ApiError(400, "notes doit etre une chaine de caracteres.");
+      throw new ApiError(
+        400,
+        "notes doit etre une chaine de caracteres."
+      );
     }
 
-    data.notes = input.notes === null ? null : input.notes.trim() || null;
+    data.notes = input.notes === null
+      ? null
+      : input.notes.trim() || null;
   }
 
   const result = validateInvoiceItems(input.items);
@@ -718,12 +724,12 @@ async function updateInvoice(id, input) {
         : validateEnum(input.type, VALID_TYPES, "type");
 
       if (
-        nextType === "SALE" &&
+        nextType !== existing.type &&
         existing.stockMode === "STOCK_LINKED"
       ) {
         throw new ApiError(
-          400,
-          "Une facture STOCK_LINKED ne peut pas etre convertie en facture de vente."
+          409,
+          "Une facture STOCK_LINKED ne peut pas changer de type."
         );
       }
 
@@ -900,18 +906,23 @@ async function updateInvoice(id, input) {
 // =====================================================
 
 async function applyStockToInvoice(id) {
-  const invoiceId = normalizeId(id, "L'identifiant de facture");
+  const invoiceId = normalizeId(
+    id,
+    "L'identifiant de facture"
+  );
 
   try {
     return await prisma.$transaction(async (tx) => {
       const validationDate = new Date();
 
-      // 1. Réserver atomiquement la validation de cette facture.
-      // Une seule requête peut passer si stockAppliedAt est encore null.
+      // 1. Réserver atomiquement la validation.
+      // Une facture ne peut appliquer son stock qu'une seule fois.
       const claim = await tx.invoice.updateMany({
         where: {
           id: invoiceId,
-          type: "PURCHASE",
+          type: {
+            in: ["PURCHASE", "SALE"]
+          },
           stockMode: "STOCK_LINKED",
           stockAppliedAt: null,
           archivedAt: null,
@@ -927,6 +938,7 @@ async function applyStockToInvoice(id) {
         }
       });
 
+      // 2. Identifier la raison d'un refus de réservation.
       if (claim.count !== 1) {
         const existing = await tx.invoice.findUnique({
           where: { id: invoiceId },
@@ -948,10 +960,10 @@ async function applyStockToInvoice(id) {
           );
         }
 
-        if (existing.type !== "PURCHASE") {
+        if (!["PURCHASE", "SALE"].includes(existing.type)) {
           throw new ApiError(
             400,
-            "Seules les factures d'approvisionnement peuvent modifier le stock."
+            "Le type de facture ne permet pas une operation de stock."
           );
         }
 
@@ -962,7 +974,10 @@ async function applyStockToInvoice(id) {
           );
         }
 
-        if (existing.status === "DRAFT" || existing.status === "CANCELLED") {
+        if (
+          existing.status === "DRAFT" ||
+          existing.status === "CANCELLED"
+        ) {
           throw new ApiError(
             409,
             "Une facture brouillon ou annulee ne peut pas etre validee pour le stock."
@@ -985,7 +1000,7 @@ async function applyStockToInvoice(id) {
         );
       }
 
-      // 2. Récupérer la facture et ses lignes.
+      // 3. Récupérer la facture et ses lignes.
       const invoice = await tx.invoice.findUnique({
         where: { id: invoiceId },
         include: {
@@ -1004,21 +1019,27 @@ async function applyStockToInvoice(id) {
         );
       }
 
-      // 3. Générer une entrée pour chaque ligne.
-      // Toutes les opérations utilisent la même transaction Prisma.
+      // 4. PURCHASE augmente le stock ; SALE le diminue.
+      const movementType = invoice.type === "PURCHASE" ? "IN" : "OUT";
+      const movementReason = invoice.type === "PURCHASE"
+        ? "Approvisionnement depuis facture fournisseur"
+        : "Vente depuis facture client";
+
+      // 5. Tous les mouvements appartiennent à la même transaction.
+      // Un stock insuffisant ou toute autre erreur annule l'ensemble.
       for (const item of invoice.items) {
         await stockService.registerStockMovementInTransaction(tx, {
           productId: item.productId,
-          type: "IN",
+          type: movementType,
           quantity: item.quantity,
           source: "INVOICE",
-          reason: "Approvisionnement depuis facture",
+          reason: movementReason,
           reference: invoice.invoiceNumber,
           invoiceId: invoice.id
         });
       }
 
-      // 4. Retourner la facture avec ses mouvements et ses produits.
+      // 6. Retourner la facture et ses mouvements.
       return tx.invoice.findUnique({
         where: { id: invoiceId },
         include: invoiceDetailInclude

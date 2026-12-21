@@ -1,6 +1,10 @@
 
 import api from "./api";
 
+// =====================================================
+// TYPES
+// =====================================================
+
 export type InvoiceType = "PURCHASE" | "SALE";
 
 export type InvoiceSource = "MANUAL" | "SCAN" | "IMPORT";
@@ -11,6 +15,10 @@ export type InvoiceStatus =
   | "PARTIALLY_PAID"
   | "PAID"
   | "CANCELLED";
+
+export type InvoiceStockMode =
+  | "STOCK_LINKED"
+  | "ARCHIVE_ONLY";
 
 export interface InvoiceFilters {
   type?: InvoiceType;
@@ -45,8 +53,6 @@ export interface InvoiceDebt {
   id: string;
   status: string;
   remainingAmount: number;
-
-  // Champs disponibles dans le détail de la dette
   entityType?: string;
   description?: string | null;
   initialAmount?: number;
@@ -56,7 +62,6 @@ export interface InvoiceDebt {
   invoiceId?: string | null;
   createdAt?: string;
   updatedAt?: string;
-
   payments?: InvoicePayment[];
 }
 
@@ -108,8 +113,10 @@ export interface Invoice {
   totalAmount: number;
   paidAmount: number;
   status: InvoiceStatus;
-  stockMode: string;
+
+  stockMode: InvoiceStockMode;
   stockAppliedAt: string | null;
+
   notes: string | null;
   supplierId: string | null;
   customerId: string | null;
@@ -121,17 +128,19 @@ export interface Invoice {
   customer: InvoiceParty | null;
   debt: InvoiceDebt | null;
 
-  // Relations présentes dans le détail de facture
   items?: InvoiceItem[];
   stockMovements?: InvoiceStockMovement[];
   documents?: InvoiceDocument[];
 
-  // Compteurs présents dans la liste des factures
   _count?: {
     items: number;
     stockMovements: number;
   };
 }
+
+// =====================================================
+// API RESPONSES
+// =====================================================
 
 interface InvoicesApiResponse {
   status: string;
@@ -144,9 +153,10 @@ interface InvoiceApiResponse {
   data: Invoice;
 }
 
-/**
- * Récupère la liste des factures avec filtres facultatifs.
- */
+// =====================================================
+// GET ALL INVOICES
+// =====================================================
+
 export async function getAllInvoices(
   filters: InvoiceFilters = {}
 ): Promise<Invoice[]> {
@@ -160,16 +170,29 @@ export async function getAllInvoices(
   return response.data.data;
 }
 
-/**
- * Récupère le détail complet d'une facture :
- * tiers, lignes, produits, dette, paiements,
- * mouvements de stock et documents associés.
- */
+// =====================================================
+// GET INVOICE BY ID
+// =====================================================
+
 export async function getInvoiceById(
   id: string
 ): Promise<Invoice> {
   const response = await api.get<InvoiceApiResponse>(
     `/api/invoices/${id}`
+  );
+
+  return response.data.data;
+}
+
+// =====================================================
+// APPLY STOCK TO SUPPLIER INVOICE
+// =====================================================
+
+export async function applyStockToInvoice(
+  id: string
+): Promise<Invoice> {
+  const response = await api.post<InvoiceApiResponse>(
+    `/api/invoices/${id}/validate-stock`
   );
 
   return response.data.data;
