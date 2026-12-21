@@ -1,21 +1,22 @@
-
 const prisma = require("../../config/database");
 const stockService = require("../stock/stock.service");
 const ApiError = require("../../shared/utils/ApiError");
 
-// Enregistrer une entrée de stock
+// Enregistrer une entrée manuelle de stock
 async function registerEntry(input) {
   return stockService.registerStockMovement({
     ...input,
-    type: "IN"
+    type: "IN",
+    source: "MANUAL"
   });
 }
 
-// Enregistrer une sortie de stock
+// Enregistrer une sortie manuelle de stock
 async function registerExit(input) {
   return stockService.registerStockMovement({
     ...input,
-    type: "OUT"
+    type: "OUT",
+    source: "MANUAL"
   });
 }
 

@@ -1,4 +1,3 @@
-
 import api from "./api";
 
 export type MovementType = "IN" | "OUT";
@@ -36,6 +35,23 @@ export interface StockMovement {
   invoice: MovementInvoice | null;
 }
 
+export interface MovementFormData {
+  productId: string;
+  quantity: number;
+  reason: string;
+  source?: string;
+}
+
+export interface MovementRegistrationResult {
+  movement: StockMovement;
+  product: {
+    id: string;
+    reference: string;
+    name: string;
+    quantity: number;
+  };
+}
+
 interface MovementsApiResponse {
   status: string;
   results: number;
@@ -45,6 +61,12 @@ interface MovementsApiResponse {
 interface MovementApiResponse {
   status: string;
   data: StockMovement;
+}
+
+interface MovementRegistrationApiResponse {
+  status: string;
+  message: string;
+  data: MovementRegistrationResult;
 }
 
 /**
@@ -96,6 +118,43 @@ export async function getMovementById(
 ): Promise<StockMovement> {
   const response = await api.get<MovementApiResponse>(
     `/api/movements/${id}`
+  );
+
+  return response.data.data;
+}
+
+/**
+ * Enregistre une entrée de stock.
+ * Le backend impose le type IN et l'origine MANUAL.
+ */
+export async function registerEntry(
+  payload: MovementFormData
+): Promise<MovementRegistrationResult> {
+  const response = await api.post<MovementRegistrationApiResponse>(
+    "/api/movements/in",
+    {
+      ...payload,
+      source: "MANUAL",
+    }
+  );
+
+  return response.data.data;
+}
+
+/**
+ * Enregistre une sortie de stock.
+ * Le backend impose le type OUT et l'origine MANUAL,
+ * puis vérifie le stock disponible.
+ */
+export async function registerExit(
+  payload: MovementFormData
+): Promise<MovementRegistrationResult> {
+  const response = await api.post<MovementRegistrationApiResponse>(
+    "/api/movements/out",
+    {
+      ...payload,
+      source: "MANUAL",
+    }
   );
 
   return response.data.data;

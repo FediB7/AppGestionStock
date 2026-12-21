@@ -1,4 +1,3 @@
-
 const prisma = require("../../config/database");
 const ApiError = require("../../shared/utils/ApiError");
 
@@ -44,13 +43,30 @@ function validateMovementData(input) {
     data.source = input.source.trim().toUpperCase();
   }
 
-  // Motif facultatif
-  if (input.reason !== undefined) {
-    if (input.reason !== null && typeof input.reason !== "string") {
-      throw new ApiError(400, "Le motif doit être une chaîne de caractères.");
+  // Le motif est obligatoire pour les mouvements manuels.
+  if (
+    input.reason !== undefined &&
+    input.reason !== null &&
+    typeof input.reason !== "string"
+  ) {
+    throw new ApiError(400, "Le motif doit être une chaîne de caractères.");
+  }
+
+  if (data.source === "MANUAL") {
+    if (typeof input.reason !== "string" || !input.reason.trim()) {
+      throw new ApiError(
+        400,
+        "Le motif est obligatoire pour un mouvement manuel."
+      );
     }
 
-    data.reason = input.reason?.trim() || null;
+    data.reason = input.reason.trim();
+  } else {
+    // Les mouvements issus des factures conservent leur motif automatique.
+    data.reason =
+      typeof input.reason === "string"
+        ? input.reason.trim() || null
+        : null;
   }
 
   // Référence facultative
