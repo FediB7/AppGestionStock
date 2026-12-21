@@ -14,6 +14,9 @@ import {
   Trash2,
   AlertCircle,
   CheckCircle2,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 
 import PageHeader from "../../components/ui/PageHeader";
@@ -31,6 +34,18 @@ import CategoryManagement from "./CategoryManagement";
 interface NavigationState {
   successMessage?: string;
 }
+
+type SortOption =
+  | "name-asc"
+  | "name-desc"
+  | "reference-asc"
+  | "reference-desc"
+  | "purchase-asc"
+  | "purchase-desc"
+  | "sale-asc"
+  | "sale-desc"
+  | "stock-asc"
+  | "stock-desc";
 
 function getErrorMessage(error: unknown): string {
   if (isAxiosError<{ message?: string }>(error)) {
@@ -56,6 +71,10 @@ export default function ProductsPage() {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("Toutes");
   const [availability, setAvailability] = useState("Tous les stocks");
+
+  const [sortOption, setSortOption] = useState<SortOption>("name-asc");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -121,16 +140,15 @@ export default function ProductsPage() {
     ).sort((a, b) => a.localeCompare(b, "fr"));
   }, [products]);
 
-  // Recherche et filtrage.
+  // Recherche et filtres combinés.
   const filteredProducts = useMemo(() => {
-    return products.filter((product) => {
-      const searchValue = search.trim().toLowerCase();
+    const searchValue = search.trim().toLocaleLowerCase("fr");
 
+    return products.filter((product) => {
       const matchesSearch =
         !searchValue ||
-        `${product.name} ${product.reference} ${product.detail} ${product.category}`
-          .toLowerCase()
-          .includes(searchValue);
+        product.name.toLocaleLowerCase("fr").includes(searchValue) ||
+        product.reference.toLocaleLowerCase("fr").includes(searchValue);
 
       const matchesCategory =
         category === "Toutes" || product.category === category;
@@ -144,13 +162,49 @@ export default function ProductsPage() {
         (availability === "En rupture" &&
           product.status === "Rupture");
 
-      return (
-        matchesSearch &&
-        matchesCategory &&
-        matchesAvailability
-      );
+      return matchesSearch && matchesCategory && matchesAvailability;
     });
   }, [products, search, category, availability]);
+
+  // Tri des résultats filtrés.
+  const sortedProducts = useMemo(() => {
+    const result = [...filteredProducts];
+
+    result.sort((a, b) => {
+      const compareText = (left: string, right: string) =>
+        left.localeCompare(right, "fr", {
+          numeric: true,
+          sensitivity: "base",
+        });
+
+      switch (sortOption) {
+        case "name-asc":
+          return compareText(a.name, b.name);
+        case "name-desc":
+          return compareText(b.name, a.name);
+        case "reference-asc":
+          return compareText(a.reference, b.reference);
+        case "reference-desc":
+          return compareText(b.reference, a.reference);
+        case "purchase-asc":
+          return a.purchasePrice - b.purchasePrice;
+        case "purchase-desc":
+          return b.purchasePrice - a.purchasePrice;
+        case "sale-asc":
+          return a.salePrice - b.salePrice;
+        case "sale-desc":
+          return b.salePrice - a.salePrice;
+        case "stock-asc":
+          return a.stock - b.stock;
+        case "stock-desc":
+          return b.stock - a.stock;
+        default:
+          return 0;
+      }
+    });
+
+    return result;
+  }, [filteredProducts, sortOption]);
 
   // Statistiques calculées sur tous les produits.
   const statistics = useMemo(() => {
@@ -162,6 +216,29 @@ export default function ProductsPage() {
     };
   }, [products]);
 
+  // Pagination calculée sur les résultats triés.
+  const totalPages = Math.max(
+    1,
+    Math.ceil(sortedProducts.length / pageSize)
+  );
+
+  const currentPage = Math.min(page, totalPages);
+
+  const paginatedProducts = useMemo(() => {
+    const startIndex = (currentPage - 1) * pageSize;
+    return sortedProducts.slice(startIndex, startIndex + pageSize);
+  }, [sortedProducts, currentPage, pageSize]);
+
+  const firstDisplayedProduct =
+    sortedProducts.length === 0
+      ? 0
+      : (currentPage - 1) * pageSize + 1;
+
+  const lastDisplayedProduct = Math.min(
+    currentPage * pageSize,
+    sortedProducts.length
+  );
+
   function formatPrice(value: number): string {
     return `${value.toFixed(3)} DT`;
   }
@@ -170,6 +247,33 @@ export default function ProductsPage() {
     setSearch("");
     setCategory("Toutes");
     setAvailability("Tous les stocks");
+    setSortOption("name-asc");
+    setPage(1);
+  }
+
+  function handleSearchChange(value: string) {
+    setSearch(value);
+    setPage(1);
+  }
+
+  function handleCategoryChange(value: string) {
+    setCategory(value);
+    setPage(1);
+  }
+
+  function handleAvailabilityChange(value: string) {
+    setAvailability(value);
+    setPage(1);
+  }
+
+  function handleSortChange(value: SortOption) {
+    setSortOption(value);
+    setPage(1);
+  }
+
+  function handlePageSizeChange(value: number) {
+    setPageSize(value);
+    setPage(1);
   }
 
   async function handleExportPdf() {
@@ -178,7 +282,9 @@ export default function ProductsPage() {
         "../../services/productPdfExport"
       );
 
-      exportProductsToPdf(filteredProducts, {
+      // Export de tous les produits filtrés et triés,
+      // et non uniquement de la page actuellement affichée.
+      exportProductsToPdf(sortedProducts, {
         search,
         category,
         availability,
@@ -213,7 +319,9 @@ export default function ProductsPage() {
 
     try {
       await deleteProduct(product.id);
-      setActionNotice(`Le produit "${product.name}" a été supprimé avec succès.`);
+      setActionNotice(
+        `Le produit "${product.name}" a été supprimé avec succès.`
+      );
       await loadProducts();
     } catch (err) {
       console.error("Erreur lors de la suppression du produit :", err);
@@ -233,6 +341,11 @@ export default function ProductsPage() {
       state: null,
     });
   }
+
+  const hasActiveFilters =
+    Boolean(search.trim()) ||
+    category !== "Toutes" ||
+    availability !== "Tous les stocks";
 
   return (
     <div className="space-y-6">
@@ -363,52 +476,91 @@ export default function ProductsPage() {
         />
       </div>
 
-      {/* RECHERCHE ET FILTRES */}
-      <section className="flex flex-wrap items-center gap-3 rounded-2xl border border-gray-200 bg-white p-4">
-        <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-lg border border-gray-200 px-3 py-2.5">
-          <Search size={16} className="text-gray-400" />
+      {/* RECHERCHE, FILTRES ET TRI */}
+      <section className="space-y-4 rounded-2xl border border-gray-200 bg-white p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-lg border border-gray-200 px-3 py-2.5">
+            <Search size={16} className="text-gray-400" />
 
-          <input
-            type="text"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Rechercher par nom, référence ou code-barres..."
-            className="w-full text-sm outline-none"
-          />
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => handleSearchChange(event.target.value)}
+              placeholder="Rechercher par nom ou référence..."
+              aria-label="Rechercher par nom ou référence"
+              className="w-full text-sm outline-none"
+            />
+          </div>
+
+          <select
+            value={category}
+            onChange={(event) => handleCategoryChange(event.target.value)}
+            aria-label="Filtrer par catégorie"
+            className="rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-brand"
+          >
+            <option value="Toutes">Toutes les catégories</option>
+
+            {categories.map((categoryName) => (
+              <option key={categoryName} value={categoryName}>
+                {categoryName}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={availability}
+            onChange={(event) => handleAvailabilityChange(event.target.value)}
+            aria-label="Filtrer par disponibilité du stock"
+            className="rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-brand"
+          >
+            <option value="Tous les stocks">Tous les stocks</option>
+            <option value="Disponible">Disponible</option>
+            <option value="Stock faible">Stock faible</option>
+            <option value="En rupture">En rupture</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={resetFilters}
+            disabled={!hasActiveFilters && sortOption === "name-asc"}
+            className="text-xs font-medium text-secondary hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Réinitialiser
+          </button>
         </div>
 
-        <select
-          value={category}
-          onChange={(event) => setCategory(event.target.value)}
-          className="rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-brand"
-        >
-          <option value="Toutes">Toutes les catégories</option>
+        <div className="flex flex-wrap items-center gap-3 border-t border-gray-100 pt-4">
+          <div className="flex items-center gap-2 text-xs font-medium text-gray-500">
+            <ArrowUpDown size={15} />
+            Trier par
+          </div>
 
-          {categories.map((categoryName) => (
-            <option key={categoryName} value={categoryName}>
-              {categoryName}
-            </option>
-          ))}
-        </select>
+          <select
+            value={sortOption}
+            onChange={(event) =>
+              handleSortChange(event.target.value as SortOption)
+            }
+            aria-label="Trier les produits"
+            className="min-w-[230px] rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-brand"
+          >
+            <option value="name-asc">Nom : A à Z</option>
+            <option value="name-desc">Nom : Z à A</option>
+            <option value="reference-asc">Référence : A à Z</option>
+            <option value="reference-desc">Référence : Z à A</option>
+            <option value="purchase-asc">Prix d'achat : croissant</option>
+            <option value="purchase-desc">Prix d'achat : décroissant</option>
+            <option value="sale-asc">Prix de vente : croissant</option>
+            <option value="sale-desc">Prix de vente : décroissant</option>
+            <option value="stock-asc">Quantité : croissante</option>
+            <option value="stock-desc">Quantité : décroissante</option>
+          </select>
 
-        <select
-          value={availability}
-          onChange={(event) => setAvailability(event.target.value)}
-          className="rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-brand"
-        >
-          <option value="Tous les stocks">Tous les stocks</option>
-          <option value="Disponible">Disponible</option>
-          <option value="Stock faible">Stock faible</option>
-          <option value="En rupture">En rupture</option>
-        </select>
-
-        <button
-          type="button"
-          onClick={resetFilters}
-          className="text-xs font-medium text-secondary hover:underline"
-        >
-          Réinitialiser
-        </button>
+          <span className="ml-auto text-xs text-gray-500">
+            {loading
+              ? "Chargement..."
+              : `${sortedProducts.length} résultat(s)`}
+          </span>
+        </div>
       </section>
 
       {/* CATALOGUE */}
@@ -427,7 +579,7 @@ export default function ProductsPage() {
           <span className="rounded-full bg-lavender px-3 py-1 text-xs text-secondary">
             {loading
               ? "Chargement..."
-              : `${filteredProducts.length} produit(s) affiché(s)`}
+              : `${sortedProducts.length} produit(s) correspondant(s)`}
           </span>
         </div>
 
@@ -479,7 +631,7 @@ export default function ProductsPage() {
                     </div>
                   </td>
                 </tr>
-              ) : filteredProducts.length === 0 ? (
+              ) : paginatedProducts.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="p-12 text-center">
                     <div className="flex flex-col items-center gap-3">
@@ -521,7 +673,7 @@ export default function ProductsPage() {
                   </td>
                 </tr>
               ) : (
-                filteredProducts.map((product) => (
+                paginatedProducts.map((product) => (
                   <tr
                     key={product.id}
                     className="text-xs transition-colors hover:bg-gray-50"
@@ -593,15 +745,96 @@ export default function ProductsPage() {
           </table>
         </div>
 
-        <div className="border-t border-gray-100 px-5 py-4">
-          <p className="text-xs text-gray-500">
-            {loading
-              ? "Récupération des données..."
-              : error
-                ? "Les données n'ont pas pu être récupérées."
-                : `Affichage de ${filteredProducts.length} produit(s) sur ${products.length} produit(s) enregistrés.`}
-          </p>
-        </div>
+        {/* PAGINATION */}
+        {!loading && !error && sortedProducts.length > 0 && (
+          <div className="flex flex-col gap-4 border-t border-gray-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-xs text-gray-500">
+                Affichage de{" "}
+                <span className="font-semibold text-brand">
+                  {firstDisplayedProduct}–{lastDisplayedProduct}
+                </span>{" "}
+                sur{" "}
+                <span className="font-semibold text-brand">
+                  {sortedProducts.length}
+                </span>{" "}
+                produit(s)
+              </p>
+
+              <label className="flex items-center gap-2 text-xs text-gray-500">
+                Produits par page
+
+                <select
+                  value={pageSize}
+                  onChange={(event) =>
+                    handlePageSizeChange(Number(event.target.value))
+                  }
+                  className="rounded-md border border-gray-200 bg-white px-2 py-1.5 text-xs text-brand"
+                  aria-label="Nombre de produits par page"
+                >
+                  <option value={10}>10</option>
+                  <option value={20}>20</option>
+                  <option value={50}>50</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setPage(1)}
+                disabled={currentPage === 1}
+                aria-label="Première page"
+                className="rounded-lg border border-gray-200 p-2 text-secondary transition hover:bg-lavender disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronLeft size={15} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+                disabled={currentPage === 1}
+                className="rounded-lg border border-gray-200 px-3 py-2 text-xs font-medium text-secondary transition hover:bg-lavender disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Précédent
+              </button>
+
+              <span className="min-w-[90px] text-center text-xs text-gray-600">
+                Page <strong className="text-brand">{currentPage}</strong> /{" "}
+                <strong className="text-brand">{totalPages}</strong>
+              </span>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setPage((current) => Math.min(totalPages, current + 1))
+                }
+                disabled={currentPage >= totalPages}
+                className="rounded-lg border border-gray-200 px-3 py-2 text-xs font-medium text-secondary transition hover:bg-lavender disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Suivant
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPage(totalPages)}
+                disabled={currentPage >= totalPages}
+                aria-label="Dernière page"
+                className="rounded-lg border border-gray-200 p-2 text-secondary transition hover:bg-lavender disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronRight size={15} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {sortedProducts.length === 0 && !loading && !error && (
+          <div className="border-t border-gray-100 px-5 py-4">
+            <p className="text-xs text-gray-500">
+              Aucun résultat à afficher.
+            </p>
+          </div>
+        )}
       </section>
 
       {categoryManagerOpen && (
