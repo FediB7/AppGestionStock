@@ -1,7 +1,7 @@
 
 import { jsPDF } from "jspdf";
 import { autoTable } from "jspdf-autotable";
-import type { Product } from "../data/mockData";
+import type { Product } from "./productService";
 
 export interface ProductPdfFilters {
   search: string;
