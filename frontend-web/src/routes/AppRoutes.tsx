@@ -1,4 +1,3 @@
-
 import { Routes, Route, Navigate } from "react-router";
 
 import MainLayout from "../layouts/MainLayout";
@@ -19,19 +18,14 @@ export default function AppRoutes() {
 
         <Route path="produits" element={<ProductsPage />} />
         <Route path="produits/nouveau" element={<ProductFormPage />} />
-        <Route
-          path="produits/:id/modifier"
-          element={<ProductFormPage />}
-        />
+        <Route path="produits/:id/modifier" element={<ProductFormPage />} />
+        {/* Le panier est maintenant une fenêtre modale depuis le catalogue. */}
+        <Route path="panier" element={<Navigate to="/produits" replace />} />
 
         <Route path="factures" element={<PurchaseInvoicesPage />} />
         <Route path="mouvements" element={<MovementsPage />} />
-
         <Route path="dettes-clients" element={<DebtsPage />} />
-        <Route
-          path="dettes-fournisseurs"
-          element={<SupplierDebtsPage />}
-        />
+        <Route path="dettes-fournisseurs" element={<SupplierDebtsPage />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

@@ -1,4 +1,3 @@
-
 import api from "./api";
 
 export interface ProductOption {
@@ -25,7 +24,16 @@ export interface Product {
   status: string;
 }
 
-export interface ProductFormData {
+export interface ProductCategoryOption {
+  id: string;
+  name: string;
+}
+
+/**
+ * Payload used by the product catalogue creation dialog.
+ * A positive initial quantity is translated into an IN movement by the backend.
+ */
+export interface ProductCreatePayload {
   reference: string;
   name: string;
   description: string;
@@ -35,6 +43,12 @@ export interface ProductFormData {
   quantity: number;
   minQuantity: number;
   categoryId: string;
+  location?: string;
+  image?: string;
+}
+
+/** Backward-compatible payload used by ProductFormPage. */
+export interface ProductFormData extends ProductCreatePayload {
   location: string;
   image: string;
 }
@@ -50,9 +64,9 @@ interface ProductApiRecord {
   quantity: number;
   minQuantity: number;
   categoryId: string;
-  location: string | null;
-  image: string | null;
-  category: {
+  location?: string | null;
+  image?: string | null;
+  category?: {
     id: string;
     name: string;
     description: string | null;
@@ -77,15 +91,25 @@ interface DeleteProductResponse {
   name: string;
 }
 
+interface SaleApiResponse {
+  status: string;
+  message: string;
+  data: {
+    movement: {
+      id: string;
+      type: "OUT";
+      quantity: number;
+      reason: string | null;
+      source: string;
+      createdAt: string;
+    };
+    product: ProductApiRecord;
+  };
+}
+
 function getStockStatus(quantity: number, minQuantity: number): string {
-  if (quantity === 0) {
-    return "Rupture";
-  }
-
-  if (quantity <= minQuantity) {
-    return "Faible";
-  }
-
+  if (quantity === 0) return "Rupture";
+  if (quantity <= minQuantity) return "Faible";
   return "Disponible";
 }
 
@@ -103,25 +127,25 @@ function mapProduct(product: ProductApiRecord): Product {
     salePrice: product.sellingPrice,
     stock: product.quantity,
     minQuantity: product.minQuantity,
-    location: product.location,
-    image: product.image,
+    location: product.location ?? null,
+    image: product.image ?? null,
     status: getStockStatus(product.quantity, product.minQuantity),
   };
 }
 
 export async function getAllProducts(): Promise<Product[]> {
-  const response = await api.get<ApiListResponse<ProductApiRecord>>(
-    "/api/products"
-  );
-
+  const response = await api.get<ApiListResponse<ProductApiRecord>>("/api/products");
   return response.data.data.map(mapProduct);
 }
 
-export async function getProductById(id: string): Promise<ProductFormData> {
-  const response = await api.get<ApiResponse<ProductApiRecord>>(
-    `/api/products/${id}`
-  );
+export async function getProductCategories(): Promise<ProductCategoryOption[]> {
+  const response = await api.get<ApiListResponse<ProductCategoryOption>>("/api/categories");
+  return response.data.data.map(({ id, name }) => ({ id, name }));
+}
 
+/** Backward-compatible detail loader for ProductFormPage. */
+export async function getProductById(id: string): Promise<ProductFormData> {
+  const response = await api.get<ApiResponse<ProductApiRecord>>(`/api/products/${id}`);
   const product = response.data.data;
 
   return {
@@ -140,34 +164,70 @@ export async function getProductById(id: string): Promise<ProductFormData> {
 }
 
 export async function createProduct(
-  payload: ProductFormData
+  payload: ProductCreatePayload | ProductFormData
 ): Promise<Product> {
-  const response = await api.post<ApiResponse<ProductApiRecord>>(
-    "/api/products",
-    payload
-  );
-
+  const response = await api.post<ApiResponse<ProductApiRecord>>("/api/products", payload);
   return mapProduct(response.data.data);
 }
 
+/**
+ * Updates descriptive fields. The backend rejects any change to quantity,
+ * because stock is changed only by initial product creation, supplier invoices,
+ * or the direct sale action.
+ */
 export async function updateProduct(
   id: string,
   payload: ProductFormData
 ): Promise<Product> {
-  const response = await api.put<ApiResponse<ProductApiRecord>>(
-    `/api/products/${id}`,
-    payload
-  );
-
+  const response = await api.put<ApiResponse<ProductApiRecord>>(`/api/products/${id}`, payload);
   return mapProduct(response.data.data);
 }
 
-export async function deleteProduct(
-  id: string
-): Promise<DeleteProductResponse> {
-  const response = await api.delete<ApiResponse<DeleteProductResponse>>(
-    `/api/products/${id}`
-  );
+export async function deleteProduct(id: string): Promise<DeleteProductResponse> {
+  const response = await api.delete<ApiResponse<DeleteProductResponse>>(`/api/products/${id}`);
+  return response.data.data;
+}
 
+export async function sellProduct(
+  productId: string,
+  quantity: number
+): Promise<{ product: Product; movementId: string; quantitySold: number }> {
+  const response = await api.post<SaleApiResponse>(`/api/products/${productId}/sell`, { quantity });
+
+  return {
+    product: mapProduct(response.data.data.product),
+    movementId: response.data.data.movement.id,
+    quantitySold: response.data.data.movement.quantity,
+  };
+}
+
+export interface CartSaleItemInput {
+  productId: string;
+  quantity: number;
+}
+
+export interface CartSaleResult {
+  saleReference: string;
+  totalItems: number;
+  totalUnits: number;
+  items: Array<{
+    movement: {
+      id: string;
+      type: "OUT";
+      quantity: number;
+      reference: string | null;
+      source: string;
+    };
+    product: ProductApiRecord;
+  }>;
+}
+
+export async function sellCart(
+  items: CartSaleItemInput[]
+): Promise<CartSaleResult> {
+  const response = await api.post<ApiResponse<CartSaleResult>>(
+    "/api/products/cart/sell",
+    { items }
+  );
   return response.data.data;
 }

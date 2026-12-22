@@ -1,61 +1,51 @@
 const productService = require("./product.service");
 const asyncHandler = require("../../middlewares/asyncHandler");
 
-// GET /api/products
 const getAllProducts = asyncHandler(async (req, res) => {
   const products = await productService.getAllProducts();
-
-  res.status(200).json({
-    status: "success",
-    results: products.length,
-    data: products
-  });
+  res.status(200).json({ status: "success", results: products.length, data: products });
 });
 
-// GET /api/products/:id
 const getProductById = asyncHandler(async (req, res) => {
   const product = await productService.getProductById(req.params.id);
-
-  res.status(200).json({
-    status: "success",
-    data: product
-  });
+  res.status(200).json({ status: "success", data: product });
 });
 
-// POST /api/products
 const createProduct = asyncHandler(async (req, res) => {
   const product = await productService.createProduct(req.body);
-
   res.status(201).json({
     status: "success",
-    message: "Produit créé avec succès.",
+    message: "Produit créé avec succès. Le stock initial a été enregistré dans les mouvements.",
     data: product
   });
 });
 
-// PUT /api/products/:id
 const updateProduct = asyncHandler(async (req, res) => {
-  const product = await productService.updateProduct(
-    req.params.id,
-    req.body
-  );
+  const product = await productService.updateProduct(req.params.id, req.body);
+  res.status(200).json({ status: "success", message: "Produit modifié avec succès.", data: product });
+});
 
-  res.status(200).json({
+const sellProduct = asyncHandler(async (req, res) => {
+  const result = await productService.sellProduct(req.params.id, req.body);
+  res.status(201).json({
     status: "success",
-    message: "Produit modifié avec succès.",
-    data: product
+    message: "Vente enregistrée et stock mis à jour.",
+    data: result
   });
 });
 
-// DELETE /api/products/:id
+const sellCart = asyncHandler(async (req, res) => {
+  const result = await productService.sellCart(req.body);
+  res.status(201).json({
+    status: "success",
+    message: "Vente du panier enregistrée. Tous les mouvements ont été créés.",
+    data: result
+  });
+});
+
 const deleteProduct = asyncHandler(async (req, res) => {
   const product = await productService.deleteProduct(req.params.id);
-
-  res.status(200).json({
-    status: "success",
-    message: "Produit supprimé avec succès.",
-    data: product
-  });
+  res.status(200).json({ status: "success", message: "Produit supprimé avec succès.", data: product });
 });
 
 module.exports = {
@@ -63,5 +53,7 @@ module.exports = {
   getProductById,
   createProduct,
   updateProduct,
+  sellProduct,
+  sellCart,
   deleteProduct
 };
