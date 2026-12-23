@@ -8,6 +8,7 @@ const productRoutes = require("./modules/products/product.routes");
 const movementRoutes = require("./modules/movements/movement.routes");
 const stockRoutes = require("./modules/stock/stock.routes");
 const invoiceRoutes = require("./modules/invoices/invoice.routes");
+const dashboardRoutes = require("./modules/dashboard/dashboard.routes");
 
 // Import des middlewares
 const errorHandler = require("./middlewares/errorHandler");
@@ -39,6 +40,7 @@ app.use("/api/stock", stockRoutes);
 
 // API de gestion des factures
 app.use("/api/invoices", invoiceRoutes);
+app.use("/api/dashboard", dashboardRoutes);
 
 // Le gestionnaire d'erreurs doit toujours etre le dernier middleware.
 app.use(errorHandler);

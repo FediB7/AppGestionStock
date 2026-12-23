@@ -43,7 +43,6 @@ const emptyProductForm = {
   description: "",
   brand: "",
   purchasePrice: "0",
-  sellingPrice: "0",
   quantity: "0",
   minQuantity: "0",
   categoryId: "",
@@ -189,7 +188,6 @@ export default function ProductsPage() {
       description: product.description ?? "",
       brand: product.brand ?? "",
       purchasePrice: String(product.purchasePrice),
-      sellingPrice: String(product.salePrice),
       quantity: String(product.stock),
       minQuantity: String(product.minQuantity),
       categoryId: product.categoryId,
@@ -214,14 +212,17 @@ export default function ProductsPage() {
     setCreateError("");
 
     const purchasePrice = Number(productForm.purchasePrice);
-    const sellingPrice = Number(productForm.sellingPrice);
     const quantity = Number(productForm.quantity);
     const minQuantity = Number(productForm.minQuantity);
 
-    if (!Number.isFinite(purchasePrice) || purchasePrice < 0 || !Number.isFinite(sellingPrice) || sellingPrice < 0) {
-      setCreateError("Les prix doivent être des nombres positifs ou égaux à zéro.");
+    if (!Number.isFinite(purchasePrice) || purchasePrice < 0) {
+      setCreateError("Le prix d'achat doit être un nombre positif ou égal à zéro.");
       return;
     }
+
+    // Le prix d'achat saisi est TTC. Les prix HT et de vente sont calculés.
+    const purchasePriceHT = purchasePrice / 1.19;
+    const sellingPrice = Math.round((purchasePriceHT * 1.6 + Number.EPSILON) * 1000) / 1000;
     if (!Number.isSafeInteger(quantity) || quantity < 0 || !Number.isSafeInteger(minQuantity) || minQuantity < 0) {
       setCreateError("Le stock initial et le seuil minimal doivent être des entiers positifs ou égaux à zéro.");
       return;
@@ -369,10 +370,7 @@ export default function ProductsPage() {
             <button type="button" disabled title="Fonctionnalité prévue dans le module Scanner de factures" className="flex cursor-not-allowed items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-xs font-medium text-secondary opacity-60">
               <FileUp size={15} /> Importer une facture
             </button>
-            <button type="button" onClick={() => navigate("/panier")} className="relative inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-xs font-medium text-secondary transition hover:border-secondary hover:bg-lavender">
-              <ShoppingCart size={15} /> Panier
-              <span className="rounded-full bg-brand px-2 py-0.5 text-[10px] font-semibold text-white">{cartCount}</span>
-            </button>
+
             <button type="button" onClick={openCreateForm} disabled={categoriesLoading || categories.length === 0} title={categories.length === 0 ? "Créez d'abord une catégorie" : "Ajouter un produit"} className="flex items-center gap-2 rounded-lg bg-brand px-4 py-2.5 text-xs font-medium text-white transition hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50">
               <Plus size={16} /> Ajouter un produit
             </button>
@@ -492,8 +490,21 @@ export default function ProductsPage() {
                 <div><label htmlFor="product-name" className="mb-1.5 block text-sm font-medium text-gray-600">Nom du produit *</label><input id="product-name" required maxLength={150} value={productForm.name} onChange={(event) => setProductForm({ ...productForm, name: event.target.value })} className="w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-secondary" /></div>
                 <div><label htmlFor="product-category" className="mb-1.5 block text-sm font-medium text-gray-600">Catégorie *</label><select id="product-category" required value={productForm.categoryId} onChange={(event) => setProductForm({ ...productForm, categoryId: event.target.value })} disabled={categoriesLoading} className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-secondary"><option value="">Sélectionner une catégorie</option>{categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
                 <div><label htmlFor="product-brand" className="mb-1.5 block text-sm font-medium text-gray-600">Marque</label><input id="product-brand" value={productForm.brand} onChange={(event) => setProductForm({ ...productForm, brand: event.target.value })} className="w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-secondary" /></div>
-                <div><label htmlFor="product-purchase-price" className="mb-1.5 block text-sm font-medium text-gray-600">Prix d'achat (DT) *</label><input id="product-purchase-price" type="number" min="0" step="0.001" required value={productForm.purchasePrice} onChange={(event) => setProductForm({ ...productForm, purchasePrice: event.target.value })} className="w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-secondary" /></div>
-                <div><label htmlFor="product-selling-price" className="mb-1.5 block text-sm font-medium text-gray-600">Prix de vente (DT) *</label><input id="product-selling-price" type="number" min="0" step="0.001" required value={productForm.sellingPrice} onChange={(event) => setProductForm({ ...productForm, sellingPrice: event.target.value })} className="w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-secondary" /></div>
+                <div>
+                  <label htmlFor="product-purchase-price" className="mb-1.5 block text-sm font-medium text-gray-600">Prix d'achat TTC (DT) *</label>
+                  <input id="product-purchase-price" type="number" min="0" step="0.001" required value={productForm.purchasePrice} onChange={(event) => setProductForm({ ...productForm, purchasePrice: event.target.value })} className="w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-secondary" />
+                  <p className="mt-1 text-xs text-gray-400">Saisissez le prix d'achat TTC. Les autres prix seront calculés automatiquement.</p>
+                </div>
+                <div>
+                  <label htmlFor="product-purchase-price-ht" className="mb-1.5 block text-sm font-medium text-gray-600">Prix d'achat HT (DT)</label>
+                  <input id="product-purchase-price-ht" type="text" readOnly value={Number.isFinite(Number(productForm.purchasePrice)) ? (Number(productForm.purchasePrice) / 1.19).toFixed(3) : "0.000"} className="w-full cursor-not-allowed rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm text-gray-600" />
+                  <p className="mt-1 text-xs text-gray-400">Prix d'achat TTC ÷ 1,19</p>
+                </div>
+                <div>
+                  <label htmlFor="product-selling-price" className="mb-1.5 block text-sm font-medium text-gray-600">Prix de vente (DT)</label>
+                  <input id="product-selling-price" type="text" readOnly value={Number.isFinite(Number(productForm.purchasePrice)) ? (Math.round(((Number(productForm.purchasePrice) / 1.19) * 1.6 + Number.EPSILON) * 1000) / 1000).toFixed(3) : "0.000"} className="w-full cursor-not-allowed rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm text-gray-600" />
+                  <p className="mt-1 text-xs text-gray-400">Prix d'achat HT × 1,6</p>
+                </div>
                 <div>
                   <label htmlFor="product-initial-quantity" className="mb-1.5 block text-sm font-medium text-gray-600">
                     {editingProduct ? "Quantité en stock *" : "Stock initial *"}

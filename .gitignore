@@ -19,3 +19,6 @@ backend/skills-lock.json
 node_modules/
 dist/
 build/
+
+# Local database backups
+backup-stock-valuation-*/

@@ -1,7 +1,9 @@
+
 const prisma = require("../../config/database");
 const ApiError = require("../../shared/utils/ApiError");
 
 const VALID_MOVEMENT_TYPES = ["IN", "OUT"];
+const DEFAULT_MOVEMENT_SOURCE = "MANUAL";
 
 function validateMovementData(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
@@ -22,28 +24,32 @@ function validateMovementData(input) {
   }
 
   if (!Number.isSafeInteger(quantity) || quantity <= 0) {
-    throw new ApiError(400, "La quantité doit être un entier strictement positif.");
+    throw new ApiError(
+      400,
+      "La quantité doit être un entier strictement positif."
+    );
+  }
+
+  if (
+    input.source !== undefined &&
+    typeof input.source !== "string"
+  ) {
+    throw new ApiError(400, "L'origine du mouvement doit être une chaîne.");
   }
 
   const data = {
     productId: productId.trim(),
     type: type.trim().toUpperCase(),
-    quantity
+    quantity,
+    source: input.source === undefined
+      ? DEFAULT_MOVEMENT_SOURCE
+      : input.source.trim().toUpperCase()
   };
 
-  // Origine du mouvement
-  if (input.source === undefined) {
-    data.source = "MANUAL";
-  } else if (
-    typeof input.source !== "string" ||
-    !input.source.trim()
-  ) {
+  if (!data.source) {
     throw new ApiError(400, "L'origine du mouvement est invalide.");
-  } else {
-    data.source = input.source.trim().toUpperCase();
   }
 
-  // Le motif est obligatoire pour les mouvements manuels.
   if (
     input.reason !== undefined &&
     input.reason !== null &&
@@ -52,7 +58,7 @@ function validateMovementData(input) {
     throw new ApiError(400, "Le motif doit être une chaîne de caractères.");
   }
 
-  if (data.source === "MANUAL") {
+  if (data.source === DEFAULT_MOVEMENT_SOURCE) {
     if (typeof input.reason !== "string" || !input.reason.trim()) {
       throw new ApiError(
         400,
@@ -62,23 +68,25 @@ function validateMovementData(input) {
 
     data.reason = input.reason.trim();
   } else {
-    // Les mouvements issus des factures conservent leur motif automatique.
-    data.reason =
-      typeof input.reason === "string"
-        ? input.reason.trim() || null
-        : null;
+    data.reason = typeof input.reason === "string"
+      ? input.reason.trim() || null
+      : null;
   }
 
-  // Référence facultative
   if (input.reference !== undefined) {
-    if (input.reference !== null && typeof input.reference !== "string") {
-      throw new ApiError(400, "La référence doit être une chaîne de caractères.");
+    if (
+      input.reference !== null &&
+      typeof input.reference !== "string"
+    ) {
+      throw new ApiError(
+        400,
+        "La référence doit être une chaîne de caractères."
+      );
     }
 
     data.reference = input.reference?.trim() || null;
   }
 
-  // Facture facultative
   if (input.invoiceId !== undefined) {
     if (
       input.invoiceId !== null &&
@@ -90,24 +98,38 @@ function validateMovementData(input) {
     data.invoiceId = input.invoiceId?.trim() || null;
   }
 
+  // Coût d'acquisition en millimes : 1 DT = 1000 millimes.
+  if (
+    input.unitCostMillimes !== undefined &&
+    input.unitCostMillimes !== null
+  ) {
+    if (
+      !Number.isSafeInteger(input.unitCostMillimes) ||
+      input.unitCostMillimes < 0
+    ) {
+      throw new ApiError(400, "Le coût unitaire en millimes est invalide.");
+    }
+
+    data.requestedUnitCostMillimes = input.unitCostMillimes;
+  }
+
   return data;
 }
 
-/**
- * Enregistre un mouvement dans une transaction Prisma existante.
- * Cette fonction ne crée pas elle-même de transaction.
- */
 async function registerStockMovementInTransaction(tx, input) {
   const data = validateMovementData(input);
 
-  // 1. Vérifier que le produit existe
   const product = await tx.product.findUnique({
     where: { id: data.productId },
     select: {
       id: true,
       name: true,
       reference: true,
-      quantity: true
+      quantity: true,
+      purchasePrice: true,
+      stockValueMillimes: true,
+      averageCostMillimes: true,
+      valuationStartedAt: true
     }
   });
 
@@ -115,35 +137,137 @@ async function registerStockMovementInTransaction(tx, input) {
     throw new ApiError(404, "Produit introuvable.");
   }
 
-  // 2. Vérifier le stock disponible pour une sortie
   if (data.type === "OUT" && product.quantity < data.quantity) {
+    throw new ApiError(409, "Stock insuffisant pour effectuer cette sortie.", {
+      availableQuantity: product.quantity,
+      requestedQuantity: data.quantity
+    });
+  }
+
+  const stockValueBefore = product.stockValueMillimes;
+  const currentAverageCost = product.averageCostMillimes;
+  const catalogueCost = Math.round((product.purchasePrice || 0) * 1000);
+
+  if (
+    !Number.isSafeInteger(product.quantity) ||
+    product.quantity < 0 ||
+    !Number.isSafeInteger(stockValueBefore) ||
+    stockValueBefore < 0 ||
+    !Number.isSafeInteger(currentAverageCost) ||
+    currentAverageCost < 0 ||
+    !Number.isSafeInteger(catalogueCost) ||
+    catalogueCost < 0
+  ) {
+    throw new ApiError(409, "La valorisation actuelle du stock est invalide.");
+  }
+
+  // Un stock positif doit toujours avoir une valeur comptable positive
+  // ou un CUMP valide. Un coût nul est accepté pour les entrées,
+  // mais une sortie exige une valorisation exploitable.
+  if (product.quantity === 0 && stockValueBefore !== 0) {
     throw new ApiError(
       409,
-      "Stock insuffisant pour effectuer cette sortie.",
-      {
-        availableQuantity: product.quantity,
-        requestedQuantity: data.quantity
-      }
+      "Un stock nul ne peut pas posséder une valeur comptable positive."
     );
   }
 
-  // 3. Modifier la quantité de manière conditionnelle
-  const stockUpdate = await tx.product.updateMany({
-    where:
-      data.type === "OUT"
-        ? {
-            id: data.productId,
-            quantity: { gte: data.quantity }
-          }
-        : {
-            id: data.productId
-          },
+  let unitCostMillimes;
+  let newQuantity;
+  let newStockValue;
+  let newAverageCost;
 
+  if (data.type === "IN") {
+    // Entrée : calcul du coût moyen pondéré.
+    unitCostMillimes =
+      data.requestedUnitCostMillimes ??
+      (currentAverageCost > 0 ? currentAverageCost : catalogueCost);
+
+    newQuantity = product.quantity + data.quantity;
+
+    if (!Number.isSafeInteger(newQuantity)) {
+      throw new ApiError(400, "La quantité totale dépasse la limite autorisée.");
+    }
+
+    newStockValue =
+      stockValueBefore + data.quantity * unitCostMillimes;
+
+    if (!Number.isSafeInteger(newStockValue)) {
+      throw new ApiError(
+        400,
+        "La valeur du stock dépasse la limite numérique autorisée."
+      );
+    }
+
+    newAverageCost = newQuantity > 0
+      ? Math.round(newStockValue / newQuantity)
+      : 0;
+  } else {
+    // Sortie : répartition proportionnelle de la valeur comptable.
+    if (
+      product.quantity <= 0 ||
+      currentAverageCost <= 0 ||
+      stockValueBefore <= 0
+    ) {
+      throw new ApiError(
+        409,
+        "Impossible de valoriser une sortie sans coût moyen valide."
+      );
+    }
+
+    newQuantity = product.quantity - data.quantity;
+
+    // Lors d'une sortie totale, on consomme exactement la valeur restante.
+    // Pour une sortie partielle, on répartit la valeur au prorata.
+    const outgoingValue = newQuantity === 0
+      ? stockValueBefore
+      : Math.round(
+          (stockValueBefore * data.quantity) / product.quantity
+        );
+
+    if (
+      !Number.isSafeInteger(outgoingValue) ||
+      outgoingValue < 0 ||
+      outgoingValue > stockValueBefore
+    ) {
+      throw new ApiError(
+        409,
+        "La valeur de sortie dépasse la valeur du stock disponible."
+      );
+    }
+
+    unitCostMillimes = Math.round(outgoingValue / data.quantity);
+    newStockValue = stockValueBefore - outgoingValue;
+
+    newAverageCost = newQuantity > 0
+      ? Math.round(newStockValue / newQuantity)
+      : 0;
+  }
+
+  if (
+    !Number.isSafeInteger(newStockValue) ||
+    !Number.isSafeInteger(newAverageCost) ||
+    !Number.isSafeInteger(unitCostMillimes)
+  ) {
+    throw new ApiError(
+      400,
+      "La valorisation du stock dépasse la limite numérique autorisée."
+    );
+  }
+
+  // Mise à jour optimiste : les anciennes valeurs sont incluses dans
+  // le filtre pour empêcher l'écrasement d'une opération concurrente.
+  const stockUpdate = await tx.product.updateMany({
+    where: {
+      id: data.productId,
+      quantity: product.quantity,
+      stockValueMillimes: stockValueBefore,
+      averageCostMillimes: currentAverageCost
+    },
     data: {
-      quantity:
-        data.type === "IN"
-          ? { increment: data.quantity }
-          : { decrement: data.quantity }
+      quantity: newQuantity,
+      stockValueMillimes: newStockValue,
+      averageCostMillimes: newAverageCost,
+      valuationStartedAt: product.valuationStartedAt || new Date()
     }
   });
 
@@ -159,7 +283,7 @@ async function registerStockMovementInTransaction(tx, input) {
 
     throw new ApiError(
       409,
-      "Stock insuffisant ou modifié par une autre opération.",
+      "Le stock a été modifié par une autre opération. Veuillez réessayer.",
       {
         availableQuantity: currentProduct.quantity,
         requestedQuantity: data.quantity
@@ -167,16 +291,21 @@ async function registerStockMovementInTransaction(tx, input) {
     );
   }
 
-  // 4. Créer le mouvement dans la même transaction
+  delete data.requestedUnitCostMillimes;
+
   const movement = await tx.stockMovement.create({
-    data,
+    data: {
+      ...data,
+      unitCostMillimes,
+      stockValueBeforeMillimes: stockValueBefore,
+      stockValueAfterMillimes: newStockValue
+    },
     include: {
       product: true,
       invoice: true
     }
   });
 
-  // 5. Récupérer la nouvelle quantité
   const updatedProduct = await tx.product.findUnique({
     where: { id: data.productId }
   });
@@ -187,10 +316,6 @@ async function registerStockMovementInTransaction(tx, input) {
   };
 }
 
-/**
- * Enregistre un mouvement avec sa propre transaction.
- * Utilisé notamment par les entrées et sorties manuelles.
- */
 async function registerStockMovement(input) {
   try {
     return await prisma.$transaction((tx) =>
@@ -212,7 +337,6 @@ async function registerStockMovement(input) {
   }
 }
 
-// Récupérer les produits dont le stock est inférieur ou égal au seuil minimal
 async function getLowStockProducts() {
   const products = await prisma.product.findMany({
     select: {
@@ -234,16 +358,14 @@ async function getLowStockProducts() {
     }
   });
 
-  // Comparaison du stock disponible avec le seuil de chaque produit
   return products
     .filter((product) => product.quantity <= product.minQuantity)
     .map((product) => ({
       ...product,
       shortage: Math.max(0, product.minQuantity - product.quantity),
-      status:
-        product.quantity === 0
-          ? "OUT_OF_STOCK"
-          : product.quantity === product.minQuantity
+      status: product.quantity === 0
+        ? "OUT_OF_STOCK"
+        : product.quantity === product.minQuantity
           ? "AT_THRESHOLD"
           : "LOW_STOCK"
     }))

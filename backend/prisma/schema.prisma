@@ -42,6 +42,10 @@ model Product {
 
   @@index([name])
   @@index([categoryId])
+  stockValueMillimes  Int      @default(0)
+  averageCostMillimes Int      @default(0)
+  valuationStartedAt DateTime?
+
 }
 
 // ==============================
@@ -105,7 +109,7 @@ model Invoice {
   status String @default("UNPAID")
 
   // ARCHIVE_ONLY : facture sans effet sur le stock
-  // STOCK_LINKED : facture pouvant générer des entrées de stock
+  // STOCK_LINKED : facture pouvant gÃ©nÃ©rer des entrÃ©es de stock
   stockMode String @default("ARCHIVE_ONLY")
 
   // Date d'application effective des mouvements de stock
@@ -175,6 +179,10 @@ model StockMovement {
   @@index([productId])
   @@index([createdAt])
   @@index([invoiceId])
+  unitCostMillimes         Int?
+  stockValueBeforeMillimes Int?
+  stockValueAfterMillimes  Int?
+
 }
 
 // ==============================
