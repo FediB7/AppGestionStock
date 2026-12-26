@@ -16,10 +16,6 @@ export type InvoiceStatus =
   | "PAID"
   | "CANCELLED";
 
-export type InvoiceStockMode =
-  | "STOCK_LINKED"
-  | "ARCHIVE_ONLY";
-
 export interface InvoiceFilters {
   type?: InvoiceType;
   source?: InvoiceSource;
@@ -114,7 +110,6 @@ export interface Invoice {
   paidAmount: number;
   status: InvoiceStatus;
 
-  stockMode: InvoiceStockMode;
   stockAppliedAt: string | null;
 
   notes: string | null;

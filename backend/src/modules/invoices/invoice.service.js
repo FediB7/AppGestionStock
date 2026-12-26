@@ -5,11 +5,6 @@ const stockService = require("../stock/stock.service");
 const VALID_TYPES = ["PURCHASE", "SALE"];
 const VALID_SOURCES = ["MANUAL", "SCAN", "IMPORT"];
 
-const VALID_STOCK_MODES = [
-  "STOCK_LINKED",
-  "ARCHIVE_ONLY"
-];
-
 const VALID_STATUSES = [
   "DRAFT",
   "UNPAID",
@@ -412,14 +407,6 @@ function validateCreateInput(input) {
 
   const type = validateEnum(input.type, VALID_TYPES, "Le type");
 
-  const stockMode = input.stockMode === undefined
-    ? "ARCHIVE_ONLY"
-    : validateEnum(
-        input.stockMode,
-        VALID_STOCK_MODES,
-        "Le mode de stock"
-      );
-
   const source = input.source === undefined
     ? "MANUAL"
     : validateEnum(input.source, VALID_SOURCES, "La source");
@@ -443,7 +430,6 @@ function validateCreateInput(input) {
     type,
     source,
     status,
-    stockMode,
     supplierId,
     customerId
   };
@@ -723,16 +709,6 @@ async function updateInvoice(id, input) {
         ? existing.type
         : validateEnum(input.type, VALID_TYPES, "type");
 
-      if (
-        nextType !== existing.type &&
-        existing.stockMode === "STOCK_LINKED"
-      ) {
-        throw new ApiError(
-          409,
-          "Une facture STOCK_LINKED ne peut pas changer de type."
-        );
-      }
-
       const nextSupplierId = input.supplierId === undefined
         ? existing.supplierId
         : normalizeNullableId(input.supplierId, "supplierId");
@@ -923,7 +899,6 @@ async function applyStockToInvoice(id) {
           type: {
             in: ["PURCHASE", "SALE"]
           },
-          stockMode: "STOCK_LINKED",
           stockAppliedAt: null,
           archivedAt: null,
           status: {
@@ -964,13 +939,6 @@ async function applyStockToInvoice(id) {
           throw new ApiError(
             400,
             "Le type de facture ne permet pas une operation de stock."
-          );
-        }
-
-        if (existing.stockMode !== "STOCK_LINKED") {
-          throw new ApiError(
-            409,
-            "Cette facture est en mode ARCHIVE_ONLY et ne peut pas modifier le stock."
           );
         }
 

@@ -305,7 +305,6 @@ export default function PurchaseInvoicesPage() {
 
     // Frontend guard. The backend remains the authoritative protection.
     if (
-      invoice.stockMode !== "STOCK_LINKED" ||
       invoice.stockAppliedAt !== null ||
       hasExistingMovements ||
       invoice.status === "DRAFT" ||
@@ -376,14 +375,6 @@ export default function PurchaseInvoicesPage() {
   // =====================================================
 
   const renderStockStatus = (invoice: Invoice) => {
-    if (invoice.stockMode === "ARCHIVE_ONLY") {
-      return (
-        <p className="text-xs text-gray-500">
-          Facture d'archive — aucun impact sur le stock.
-        </p>
-      );
-    }
-
     const hasExistingMovements =
       (invoice._count?.stockMovements ?? 0) > 0;
 
@@ -639,9 +630,7 @@ export default function PurchaseInvoicesPage() {
                   </div>
 
                   {/* STOCK STATUS AND ACTION */}
-                  {invoice.stockMode && (
-                    <div className="mt-4">{renderStockStatus(invoice)}</div>
-                  )}
+                  <div className="mt-4">{renderStockStatus(invoice)}</div>
 
                   <div className="my-4 border-t border-gray-100" />
 

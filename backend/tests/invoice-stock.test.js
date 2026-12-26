@@ -141,13 +141,12 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     return currentProduct.quantity;
   }
 
-  async function createPurchaseInvoice(stockMode, quantity) {
+  async function createPurchaseInvoice(quantity) {
     const invoice = await invoiceService.createInvoice({
-      invoiceNumber: `SCRUM35-${stockMode}-${randomUUID()}`,
+      invoiceNumber: `SCRUM35-PURCHASE-${randomUUID()}`,
       type: "PURCHASE",
       source: "MANUAL",
       supplierId: supplier.id,
-      stockMode,
       items: [
         {
           productId: product.id,
@@ -161,15 +160,11 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     return invoice;
   }
 
-  it("PURCHASE STOCK_LINKED : la création ne modifie pas le stock et la validation l'augmente une seule fois", async () => {
+  it("PURCHASE : la création ne modifie pas le stock et la validation l'augmente une seule fois", async () => {
     const invoiceQuantity = 6;
 
-    const invoice = await createPurchaseInvoice(
-      "STOCK_LINKED",
-      invoiceQuantity
-    );
+    const invoice = await createPurchaseInvoice(invoiceQuantity);
 
-    assert.equal(invoice.stockMode, "STOCK_LINKED");
     assert.equal(invoice.stockAppliedAt, null);
     assert.equal(await getProductQuantity(), initialQuantity);
 
@@ -216,7 +211,7 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     );
   });
 
-  it("PURCHASE STOCK_LINKED : une erreur sur la deuxième ligne annule toute la transaction", async () => {
+  it("PURCHASE : une erreur sur la deuxième ligne annule toute la transaction", async () => {
     secondProduct = await prisma.product.create({
       data: {
         reference: `SCRUM35-ROLLBACK-${suffix}`,
@@ -236,7 +231,6 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
       invoiceNumber: `SCRUM35-ROLLBACK-${randomUUID()}`,
       type: "PURCHASE",
       supplierId: supplier.id,
-      stockMode: "STOCK_LINKED",
       items: [
         {
           productId: product.id,
@@ -318,24 +312,13 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     assert.equal(invoiceAfter.stockAppliedAt, null);
   });
 
-  it("ARCHIVE_ONLY : une facture fournisseur ne modifie jamais le stock", async () => {
+  it("l'archivage d'une facture conserve ses métadonnées sans mouvement de stock", async () => {
     const invoiceQuantity = 10;
     const quantityBefore = await getProductQuantity();
 
-    const invoice = await createPurchaseInvoice(
-      "ARCHIVE_ONLY",
-      invoiceQuantity
-    );
+    const invoice = await createPurchaseInvoice(invoiceQuantity);
 
-    assert.equal(invoice.stockMode, "ARCHIVE_ONLY");
     assert.equal(invoice.stockAppliedAt, null);
-    assert.equal(await getProductQuantity(), quantityBefore);
-
-    await assert.rejects(
-      () => invoiceService.applyStockToInvoice(invoice.id),
-      /ARCHIVE_ONLY/i
-    );
-
     assert.equal(await getProductQuantity(), quantityBefore);
 
     await invoiceService.updateInvoice(invoice.id, {
@@ -358,24 +341,28 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     assert.equal(archivedInvoice.stockAppliedAt, null);
   });
 
-  it("STOCK_LINKED : une facture ne peut pas changer de type", async () => {
+  it("une facture sans historique de stock peut changer de type et de tiers", async () => {
     const quantityBefore = await getProductQuantity();
-    const invoice = await createPurchaseInvoice("STOCK_LINKED", 2);
+    const invoice = await createPurchaseInvoice(2);
 
-    await assert.rejects(
-      () => invoiceService.updateInvoice(invoice.id, {
-        type: "SALE"
-      }),
-      /STOCK_LINKED ne peut pas changer de type/i
-    );
-
-    const unchangedInvoice = await prisma.invoice.findUnique({
-      where: { id: invoice.id },
-      select: { type: true, stockMode: true }
+    const updatedInvoice = await invoiceService.updateInvoice(invoice.id, {
+      type: "SALE",
+      supplierId: null,
+      customerId: customer.id
     });
 
-    assert.equal(unchangedInvoice.type, "PURCHASE");
-    assert.equal(unchangedInvoice.stockMode, "STOCK_LINKED");
+    assert.equal(updatedInvoice.type, "SALE");
+    assert.equal(updatedInvoice.supplierId, null);
+    assert.equal(updatedInvoice.customerId, customer.id);
+
+    const persistedInvoice = await prisma.invoice.findUnique({
+      where: { id: invoice.id },
+      select: { type: true, supplierId: true, customerId: true }
+    });
+
+    assert.equal(persistedInvoice.type, "SALE");
+    assert.equal(persistedInvoice.supplierId, null);
+    assert.equal(persistedInvoice.customerId, customer.id);
     assert.equal(await getProductQuantity(), quantityBefore);
 
     assert.equal(
@@ -386,7 +373,7 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     );
   });
 
-  it("SALE STOCK_LINKED : la validation diminue le stock une seule fois", async () => {
+  it("SALE : la validation diminue le stock une seule fois", async () => {
     const invoiceQuantity = 4;
     const quantityBefore = await getProductQuantity();
 
@@ -396,7 +383,6 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
       source: "MANUAL",
       status: "UNPAID",
       customerId: customer.id,
-      stockMode: "STOCK_LINKED",
       items: [
         {
           productId: product.id,
@@ -409,7 +395,6 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     invoiceIds.push(invoice.id);
 
     assert.equal(invoice.type, "SALE");
-    assert.equal(invoice.stockMode, "STOCK_LINKED");
     assert.equal(invoice.stockAppliedAt, null);
     assert.equal(await getProductQuantity(), quantityBefore);
 
@@ -456,7 +441,7 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
     );
   });
 
-  it("SALE STOCK_LINKED : un stock insuffisant annule toute la transaction", async () => {
+  it("SALE : un stock insuffisant annule toute la transaction", async () => {
     assert.ok(secondProduct, "Le deuxième produit de test doit exister.");
 
     const primaryQuantityBefore = await getProductQuantity();
@@ -476,7 +461,6 @@ describe("SCRUM-35 - Gestion du stock depuis les factures", () => {
       source: "MANUAL",
       status: "UNPAID",
       customerId: customer.id,
-      stockMode: "STOCK_LINKED",
       items: [
         {
           productId: product.id,
