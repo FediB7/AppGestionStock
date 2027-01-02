@@ -1,16 +1,15 @@
 import DebtManagementPage from "../../components/features/DebtManagementPage";
-import { clientDebts } from "../../data/mockData";
 
 export default function DebtsPage() {
   return (
     <DebtManagementPage
       kind="client"
-      records={clientDebts}
+      records={[]}
       summary={{
-        total: 18450,
-        paid: 12300,
-        remaining: 6150,
-        count: 24,
+        total: 0,
+        paid: 0,
+        remaining: 0,
+        count: 0,
       }}
     />
   );

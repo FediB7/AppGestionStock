@@ -7,10 +7,10 @@ export default function SupplierDebtsPage() {
       kind="supplier"
       records={supplierDebts}
       summary={{
-        total: 32800,
-        paid: 21400,
-        remaining: 11400,
-        count: 18,
+        total: 0,
+        paid: 0,
+        remaining: 0,
+        count: 0,
       }}
     />
   );

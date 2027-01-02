@@ -175,6 +175,63 @@ export const products: Product[] = [
   },
 ];
 
+export interface CreditOrderItem {
+  productReference: string;
+  productName: string;
+  quantity: number;
+  sellingPrice: number;
+}
+
+export interface CreditOrder {
+  id: string;
+  sourceOrderId?: string;
+  reference: string;
+  selectedAt: string;
+  items: CreditOrderItem[];
+  total: number;
+  paidAmount?: number;
+  remainingAmount?: number;
+  payments?: CreditOrderPayment[];
+}
+
+export interface CreditOrderPayment {
+  id: string;
+  amount: number;
+  paidAt: string;
+}
+
+export const availableCreditOrders: CreditOrder[] = [
+  {
+    id: "CMD-DEMO-001",
+    reference: "CMD-2026-001",
+    selectedAt: "17 déc. 2026, 09:15",
+    items: [
+      { productReference: "FLT-HUILE-01", productName: "Filtre à huile", quantity: 2, sellingPrice: 45 },
+      { productReference: "HUI-MOT-5W40", productName: "Huile moteur 5W40", quantity: 1, sellingPrice: 120 },
+    ],
+    total: 210,
+  },
+  {
+    id: "CMD-DEMO-002",
+    reference: "CMD-2026-002",
+    selectedAt: "17 déc. 2026, 10:40",
+    items: [
+      { productReference: "PLQ-FREIN-AV", productName: "Plaquettes de frein avant", quantity: 1, sellingPrice: 180 },
+      { productReference: "BOU-ALLUM-01", productName: "Bougie d'allumage", quantity: 4, sellingPrice: 35 },
+    ],
+    total: 320,
+  },
+  {
+    id: "CMD-DEMO-003",
+    reference: "CMD-2026-003",
+    selectedAt: "17 déc. 2026, 11:20",
+    items: [
+      { productReference: "FLT-AIR-01", productName: "Filtre à air", quantity: 1, sellingPrice: 65 },
+    ],
+    total: 65,
+  },
+];
+
 // ---------- FACTURES ----------
 
 export interface Invoice {
@@ -254,9 +311,11 @@ export const invoices: Invoice[] = [
 // ---------- DETTES CLIENTS ET FOURNISSEURS ----------
 
 export interface DebtRecord {
-  id: number;
+  id: number | string;
   party: string;
   code: string;
+  phone?: string;
+  email?: string;
   reference: string;
   date: string;
   dueDate: string;
@@ -264,130 +323,13 @@ export interface DebtRecord {
   paid: number;
   remaining: number;
   status: string;
+  payments?: SupplierDebtPayment[];
 }
 
-export const clientDebts: DebtRecord[] = [
-  {
-    id: 1,
-    party: "Ahmed Ben Salah",
-    code: "CL-001",
-    reference: "FAC-2026-0127",
-    date: "05 déc. 2026",
-    dueDate: "20 déc. 2026",
-    total: 780,
-    paid: 500,
-    remaining: 280,
-    status: "Partiellement payée",
-  },
-  {
-    id: 2,
-    party: "Mariem Trabelsi",
-    code: "CL-002",
-    reference: "FAC-2026-0125",
-    date: "03 déc. 2026",
-    dueDate: "18 déc. 2026",
-    total: 1050,
-    paid: 0,
-    remaining: 1050,
-    status: "En attente",
-  },
-  {
-    id: 3,
-    party: "Yassine Gharbi",
-    code: "CL-003",
-    reference: "FAC-2026-0123",
-    date: "01 déc. 2026",
-    dueDate: "15 déc. 2026",
-    total: 340,
-    paid: 340,
-    remaining: 0,
-    status: "Payée",
-  },
-  {
-    id: 4,
-    party: "Sonia Khelifi",
-    code: "CL-004",
-    reference: "FAC-2026-0119",
-    date: "28 nov. 2026",
-    dueDate: "12 déc. 2026",
-    total: 1250,
-    paid: 700,
-    remaining: 550,
-    status: "Partiellement payée",
-  },
-  {
-    id: 5,
-    party: "Walid Ben Amor",
-    code: "CL-005",
-    reference: "FAC-2026-0118",
-    date: "25 nov. 2026",
-    dueDate: "10 déc. 2026",
-    total: 620,
-    paid: 0,
-    remaining: 620,
-    status: "En attente",
-  },
-];
+export interface SupplierDebtPayment {
+  id: string;
+  amount: number;
+  paidAt: string;
+}
 
-export const supplierDebts: DebtRecord[] = [
-  {
-    id: 1,
-    party: "STI Équipements",
-    code: "FR-001",
-    reference: "FAC-2026-0128",
-    date: "06 déc. 2026",
-    dueDate: "21 déc. 2026",
-    total: 2450,
-    paid: 2450,
-    remaining: 0,
-    status: "Payée",
-  },
-  {
-    id: 2,
-    party: "SOTUVER Distribution",
-    code: "FR-002",
-    reference: "FAC-2026-0126",
-    date: "04 déc. 2026",
-    dueDate: "19 déc. 2026",
-    total: 1320.5,
-    paid: 700,
-    remaining: 620.5,
-    status: "Partiellement payée",
-  },
-  {
-    id: 3,
-    party: "Tunisian Office Supply",
-    code: "FR-003",
-    reference: "FAC-2026-0124",
-    date: "02 déc. 2026",
-    dueDate: "17 déc. 2026",
-    total: 560,
-    paid: 0,
-    remaining: 560,
-    status: "En attente",
-  },
-  {
-    id: 4,
-    party: "Techno Services",
-    code: "FR-004",
-    reference: "FAC-2026-0120",
-    date: "29 nov. 2026",
-    dueDate: "14 déc. 2026",
-    total: 1840,
-    paid: 1000,
-    remaining: 840,
-    status: "Partiellement payée",
-  },
-  {
-    id: 5,
-    party: "Maghreb Informatique",
-    code: "FR-005",
-    reference: "FAC-2026-0117",
-    date: "24 nov. 2026",
-    dueDate: "09 déc. 2026",
-    total: 980,
-    paid: 0,
-    remaining: 980,
-    status: "En attente",
-  },
-];
+export const supplierDebts: DebtRecord[] = [];
