@@ -1,7 +1,13 @@
+
 const ApiError = require("../shared/utils/ApiError");
 
 function errorHandler(err, req, res, next) {
-  console.error(err);
+  console.error("Erreur API :", err);
+
+  // Évite de modifier une réponse HTTP déjà envoyée.
+  if (res.headersSent) {
+    return next(err);
+  }
 
   const statusCode =
     err instanceof ApiError ? err.statusCode : 500;
@@ -11,7 +17,7 @@ function errorHandler(err, req, res, next) {
     message:
       statusCode === 500
         ? "Une erreur interne est survenue."
-        : err.message
+        : err.message,
   };
 
   if (err instanceof ApiError && err.details) {
@@ -22,7 +28,7 @@ function errorHandler(err, req, res, next) {
     response.stack = err.stack;
   }
 
-  res.status(statusCode).json(response);
+  return res.status(statusCode).json(response);
 }
 
 module.exports = errorHandler;
